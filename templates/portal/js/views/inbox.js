@@ -100,6 +100,16 @@ const THREADS = new Map();
 const THREAD_AT = new Map();
 const THREAD_FRESH = 4 * 60_000;
 
+/* The action row each thread has on screen now, and what it is in the middle of.
+
+   A merge is seconds of GitHub, and the thread can be drawn again meanwhile: the inbox it came
+   from is re-read under an open sheet, or the thread finishes loading. The press used to write
+   its answer into the row it started from, which by then was off screen, so the new row said
+   "Merge" with nothing beside it and a refusal was never seen. Answers go to whichever row is
+   current, and a row drawn mid-press starts out busy. */
+const ROWS = new Map();
+const BUSY = new Map();
+
 export const viewInbox = (m) => inboxScreen(m, {});
 
 /**
@@ -682,17 +692,32 @@ function inboxScreen(m, opts) {
     const status = el("span", { className: "meta" });
     const buttons = [];
 
+    ROWS.set(key, { status, buttons });
     const busy = (on, msg) => {
-      for (const b of buttons) b.disabled = on;
-      status.textContent = msg ?? "";
-      status.className = "meta";
+      if (on) BUSY.set(key, msg ?? "");
+      else BUSY.delete(key);
+      const now = ROWS.get(key);
+      for (const b of now.buttons) b.disabled = on;
+      now.status.textContent = msg ?? "";
+      now.status.className = "meta";
     };
     // busy(false) clears the status line, so it goes first: the other way round wiped the
     // error as it was written, and a refused merge looked like nothing happening at all.
     const failed = (e) => {
       busy(false);
-      status.textContent = e.message;
-      status.className = "meta err";
+      const now = ROWS.get(key);
+      now.status.textContent = e.message;
+      now.status.className = "meta err";
+    };
+    /* What a write changed, made to the item on screen as well as this one. The inbox may have
+       been re-read since this row was drawn, and then `item` is an old copy: changing only it
+       redrew the thread from the fresh one, still open and unapproved, as if nothing happened. */
+    const settle = (changes) => {
+      Object.assign(item, changes);
+      const current = find(item);
+      if (current && current !== item) Object.assign(current, changes);
+      const kept = THREADS.get(key);
+      if (kept) Object.assign(kept, changes);
     };
 
     /* A reply you started and did not send survives closing the dialog, and comes back the
@@ -797,8 +822,8 @@ function inboxScreen(m, opts) {
           ...(body ? [{ type: "comment", actor: me, createdAt: now, body }] : []),
           { type: closing ? "closed" : "reopened", actor: me, createdAt: now },
         ];
-        item.state = closing ? "CLOSED" : "OPEN";
-        item.updatedAt = now;
+        settle({ state: closing ? "CLOSED" : "OPEN", updatedAt: now, events: item.events });
+        busy(false);
         stampCounts();
         paint();
         openThread({ repo: item.repo, number: item.number, kind: item.kind });
@@ -829,8 +854,8 @@ function inboxScreen(m, opts) {
         try {
           await post({ action: "merge", repo: item.repo, number: item.number });
           // As with closing: the change is known, so it is made here rather than re-reading every repo.
-          item.state = "MERGED";
-          item.updatedAt = new Date().toISOString();
+          settle({ state: "MERGED", updatedAt: new Date().toISOString() });
+          busy(false);
           stampCounts();
           paint();
           openThread({ repo: item.repo, number: item.number, kind: item.kind });
@@ -846,7 +871,8 @@ function inboxScreen(m, opts) {
           busy(true, "approving…");
           try {
             await post({ action: "approve", repo: item.repo, number: item.number });
-            item.reviewDecision = "APPROVED";
+            settle({ reviewDecision: "APPROVED" });
+            busy(false);
             openThread({ repo: item.repo, number: item.number, kind: item.kind });
           } catch (e) { failed(e); }
         };
@@ -871,6 +897,11 @@ function inboxScreen(m, opts) {
         textContent: "Open in GitHub",
       }),
     );
+    // Drawn while a press on this thread is still out: it says so, and takes no second press.
+    if (BUSY.has(key)) {
+      for (const b of buttons) b.disabled = true;
+      status.textContent = BUSY.get(key);
+    }
     return row;
   }
 

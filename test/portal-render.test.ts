@@ -1978,6 +1978,108 @@ test("a refused merge leaves its reason on screen", async () => {
   assert.equal(merge.disabled, false, "and the button is back for when the checks pass");
 });
 
+test("a merge that lands after the inbox was re-read still shows as merged", async () => {
+  /* The press changed the item it was drawn from. Re-reading the inbox under an open thread
+     swaps every item for a fresh copy, so the thread redrew from one still open: "merging…",
+     then "Merge" again, with nothing said. */
+  const s = await renderAll("#/-/prs");
+  await new Promise((r) => setTimeout(r, 30));
+  // A copy, so merging it here does not merge the fixture for every test after this one.
+  s.INBOX = JSON.parse(JSON.stringify(s.INBOX));
+  s.inboxOpen = { repo: "acme/product", number: 7, kind: "pr" };
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+
+  s.INBOX = JSON.parse(JSON.stringify(s.INBOX));
+  s.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ ok: true, action: "merge" }),
+  });
+  button(s._byId.main, "Merge").onclick();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.throws(() => button(s._byId.main, "Merge"), /no button called/, "nothing left to merge");
+  const head = walkNodes(s._byId.main).find((n) => String(n.className ?? "") === "thead");
+  assert.match(String(head._html), /MERGED/);
+});
+
+test("a thread drawn again mid-merge is busy, and the refusal lands on it", async () => {
+  const s = await renderAll("#/-/prs");
+  await new Promise((r) => setTimeout(r, 30));
+  s.inboxOpen = { repo: "acme/product", number: 7, kind: "pr" };
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+
+  let answer: (v: unknown) => void = () => {};
+  s.fetch = (u: string) =>
+    String(u) === "/api/act"
+      ? new Promise((r) => {
+          answer = r;
+        })
+      : Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+  button(s._byId.main, "Merge").onclick();
+  await new Promise((r) => setTimeout(r, 10));
+
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(button(s._byId.main, "Merge").disabled, true, "the redrawn row is still merging");
+  assert.ok(walkNodes(s._byId.main).some((n: any) => n.textContent === "merging…"));
+
+  const why =
+    "Not merged: the branch is behind its base, and the branch rules require it to be up to date.";
+  answer({ ok: false, status: 400, json: async () => ({ error: why }) });
+  await new Promise((r) => setTimeout(r, 20));
+  const shown = walkNodes(s._byId.main).find((n: any) => n.className === "meta err");
+  assert.equal(shown?.textContent, why, "said on the row you are looking at");
+  assert.equal(button(s._byId.main, "Merge").disabled, false);
+});
+
+test("a refused merge on Home survives the next repaint", async () => {
+  /* Home repaints every few seconds while a run is live, which wiped the reason a moment
+     after it was written and left a Merge button that seemed to do nothing. */
+  const s = await renderAll();
+  const [a] = ORG.staff;
+  s.INBOX = {
+    items: [
+      {
+        repo: a.brain,
+        number: 41,
+        title: "Ready to land",
+        labels: [],
+        kind: "pr",
+        state: "OPEN",
+        author: a.handle,
+        assignees: [],
+        body: "",
+        checks: "passing",
+        mergeable: "MERGEABLE",
+        createdAt: "2026-09-01T00:00:00Z",
+        updatedAt: "2026-09-02T00:00:00Z",
+        url: "",
+        events: [],
+        comments: [],
+      },
+    ],
+    repos: [],
+    errors: [],
+  };
+  s.LIVE = { staff: ORG.staff.map((x: any) => ({ handle: x.handle, running: [], finished: [] })) };
+  s.view = "home";
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+
+  const why = "Not merged: checks failed (gate).";
+  s.fetch = async () => ({ ok: false, status: 400, json: async () => ({ error: why }) });
+  button(s._byId.main, "Merge").onclick();
+  await new Promise((r) => setTimeout(r, 20));
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+
+  const shown = walkNodes(s._byId.main).find((n: any) => n.className === "meta err");
+  assert.equal(shown?.textContent, why);
+});
+
 test("replying is a dialog on the header, not a box at the end of the thread", async () => {
   /* The reply box used to be under the last comment, so answering a long thread meant
      scrolling to the end of it. The actions are about the thread, not about its last message. */

@@ -38,6 +38,25 @@ const ISSUES_STALE = 120_000;
 let timer = null;
 let issuesAt = Date.now();
 
+/* A press on Home is several round trips to GitHub, and while a run is live the poll repaints
+   every few seconds. A repaint in the middle drew the row again with its button back and
+   nothing beside it, and the answer, refused or done, landed on the row that was thrown away.
+   So nothing repaints while a write is out, and a refusal is kept against the item, so the
+   next repaint draws it again rather than wiping it. */
+let writing = 0;
+const REFUSED = new Map();
+const keyOf = (item) => item.repo + "#" + item.number;
+const canRepaint = () => S.view === "home" && !writing && !document.querySelector("dialog[open]");
+
+async function writes(fn) {
+  writing++;
+  try {
+    return await fn();
+  } finally {
+    writing--;
+  }
+}
+
 export function viewHome(m) {
   m.append(el("h1", { textContent: "Home" }));
 
@@ -367,6 +386,11 @@ function needRow(e, first, me = null) {
 
   // The note comes first so that what happened sits just left of the button that did it.
   const note = el("span", { className: "meta" });
+  const refused = REFUSED.get(keyOf(item));
+  if (refused) {
+    note.textContent = refused;
+    note.className = "meta err";
+  }
   const actions = el("div", { className: "row homeacts" }, [note]);
   row.append(el("span", { className: "homedot", ariaHidden: "true" }), about, actions);
 
@@ -392,13 +416,15 @@ function needRow(e, first, me = null) {
         approve.disabled = true;
         note.className = "meta";
         note.textContent = "Approving…";
+        REFUSED.delete(keyOf(item));
         try {
-          await post({ action: "approve", repo: item.repo, number: item.number });
+          await writes(() => post({ action: "approve", repo: item.repo, number: item.number }));
           item.reviewDecision = "APPROVED";
           note.textContent = "Approved.";
           approve.remove();
           if (!blocked) actions.append(merge());
         } catch (err) {
+          REFUSED.set(keyOf(item), String(err.message || err));
           note.textContent = String(err.message || err);
           note.className = "meta err";
           approve.disabled = false;
@@ -440,23 +466,24 @@ async function say(e, text, note, actions) {
   const said = String(text ?? "").trim();
   if (!said) return;
   const mention = e.staff?.mention ?? "";
-  await act(note, actions, { action: "comment", repo: e.item.repo, number: e.item.number, body: `${mention} ${said}`.trim() }, "Sent.");
+  await act(e.item, note, actions, { action: "comment", repo: e.item.repo, number: e.item.number, body: `${mention} ${said}`.trim() }, "Sent.");
 }
 
 function done(e, note, actions) {
-  return act(note, actions, { action: "close", repo: e.item.repo, number: e.item.number, body: "Done." }, "Closed.");
+  return act(e.item, note, actions, { action: "close", repo: e.item.repo, number: e.item.number, body: "Done." }, "Closed.");
 }
 
 function merge_(e, note, actions) {
-  return act(note, actions, { action: "merge", repo: e.item.repo, number: e.item.number }, "Merged.");
+  return act(e.item, note, actions, { action: "merge", repo: e.item.repo, number: e.item.number }, "Merged.");
 }
 
-async function act(note, actions, payload, ok) {
+async function act(item, note, actions, payload, ok) {
   for (const b of actions.querySelectorAll("button")) b.disabled = true;
   note.className = "meta";
   note.textContent = "Working…";
+  REFUSED.delete(keyOf(item));
   try {
-    await post(payload);
+    await writes(() => post(payload));
     note.textContent = ok;
     // Done is done: the card goes now, rather than when GitHub next answers.
     const card = actions.closest?.(".homeneed, .homeline");
@@ -466,6 +493,7 @@ async function act(note, actions, payload, ok) {
     }
     refreshSoon();
   } catch (err) {
+    REFUSED.set(keyOf(item), String(err.message || err));
     note.textContent = String(err.message || err);
     note.className = "meta err";
     for (const b of actions.querySelectorAll("button")) b.disabled = false;
@@ -730,7 +758,7 @@ function poll() {
       if (ended || Date.now() - issuesAt > ISSUES_STALE) {
         issuesAt = Date.now();
         refreshSoon(false);
-      } else if (changed && S.view === "home" && !document.querySelector("dialog[open]")) {
+      } else if (changed && canRepaint()) {
         repaintInPlace();
       }
     })
@@ -904,7 +932,7 @@ function finishedCount(live) {
 function refreshSoon(lookForRun = true) {
   issuesAt = Date.now();
   ensureInbox(true)
-    .then(() => S.view === "home" && !document.querySelector("dialog[open]") && repaintInPlace())
+    .then(() => canRepaint() && repaintInPlace())
     .catch(() => {});
   if (lookForRun) later(poll, 3_000);
 }
