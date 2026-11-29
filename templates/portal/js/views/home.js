@@ -29,14 +29,26 @@ const KIND_LABEL = {
 };
 const KIND_TONE = { decision: "hot", review: "warm", chore: "cool", ask: "", merge: "cool" };
 
-/* While a run is live this asks every few seconds; otherwise every half minute, so a run that
-   a reply just started shows up without a reload. Only while Home is on screen. */
+/* How often Home asks what the staff are doing. Every few seconds only for the minute after
+   something starts, or after a press that should start something: that is when you are
+   watching for it. A run takes minutes, so for the rest of it a quarter of a minute is soon
+   enough, and every few seconds was a stream of requests and repaints for no news. Nothing is
+   asked while the tab is hidden; coming back to it asks at once. Only while Home is on screen. */
 const FAST = 5_000;
+const STEADY = 15_000;
 const SLOW = 30_000;
+const FAST_FOR = 60_000;
 /** How old the issues on Home may get while it is open before they are read again. */
 const ISSUES_STALE = 120_000;
 let timer = null;
+let asking = false;
+let fastUntil = 0;
 let issuesAt = Date.now();
+
+const hidden = () => globalThis.document?.hidden === true;
+globalThis.document?.addEventListener?.("visibilitychange", () => {
+  if (!hidden() && S.view === "home") poll();
+});
 
 /* A press on Home is several round trips to GitHub, and while a run is live the poll repaints
    every few seconds. A repaint in the middle drew the row again with its button back and
@@ -67,10 +79,10 @@ export function viewHome(m) {
       .catch((e) => {
         m.append(el("p", { className: "err", textContent: String(e.message || e) }));
       });
-    poll();
+    startPolling();
     return;
   }
-  if (!S.live) poll();
+  startPolling();
 
   const staff = S.data.staff;
   const h = sortHome(S.inbox.items ?? [], staff, humansOf(), S.live?.staff ?? []);
@@ -745,10 +757,23 @@ function later(fn, ms) {
   return t;
 }
 
+/** Every render of Home calls this, so it starts the loop only when none is going. */
+function startPolling() {
+  if (!timer && !asking) poll();
+}
+
 function poll() {
   clearTimeout(timer);
+  timer = null;
+  // One loop: a poll already out schedules the next one when it lands.
+  if (asking) return;
+  asking = true;
   getLive()
     .then((data) => {
+      const seen = new Set((S.live?.staff ?? []).flatMap((l) => (l.running ?? []).map((r) => r.id)));
+      if ((data.staff ?? []).some((l) => (l.running ?? []).some((r) => !seen.has(r.id)))) {
+        fastUntil = Date.now() + FAST_FOR;
+      }
       // Only a change repaints: a poll every few seconds must not move the page under you.
       const changed = JSON.stringify(data.staff) !== JSON.stringify(S.live?.staff);
       /* A run that just ended has usually replied, closed or opened something, so that is when
@@ -764,9 +789,10 @@ function poll() {
     })
     .catch(() => {})
     .finally(() => {
-      if (S.view !== "home") return;
+      asking = false;
+      if (S.view !== "home" || hidden()) return;
       const busy = (S.live?.staff ?? []).some((l) => l.running?.length);
-      timer = later(poll, busy ? FAST : SLOW);
+      timer = later(poll, Date.now() < fastUntil ? FAST : busy ? STEADY : SLOW);
     });
 }
 
@@ -934,5 +960,9 @@ function refreshSoon(lookForRun = true) {
   ensureInbox(true)
     .then(() => canRepaint() && repaintInPlace())
     .catch(() => {});
-  if (lookForRun) later(poll, 3_000);
+  if (lookForRun) {
+    fastUntil = Date.now() + FAST_FOR;
+    clearTimeout(timer);
+    timer = later(poll, 3_000);
+  }
 }
