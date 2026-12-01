@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { humanLogins, primaryHuman } from "../lib/humans.js";
 import { merge3 } from "../lib/merge.js";
+import { readModules } from "../lib/modules.js";
+import { CALLER_MARK, callerPath, moduleCaller } from "../lib/modulesplan.js";
 import {
   brainTemplateDir,
   type OrgSpec,
@@ -426,6 +428,16 @@ export function planBrains(ws: Workspace, parseYaml: ParseYaml): BrainPlan[] {
     allowedTools: toolsOf(org),
   };
 
+  /* The modules workflow is generated from org.yaml rather than from a template, so it is
+     added to what each brain should hold here. Unreadable modules mean no callers, never a
+     failed upgrade: validate is where a broken module is reported. */
+  let mods: ReturnType<typeof readModules> = [];
+  try {
+    mods = readModules(ws.opsDir, parseYaml);
+  } catch {
+    mods = [];
+  }
+
   const out: BrainPlan[] = [];
   for (const entry of org.staff ?? []) {
     const dir = entry.dir ?? entry.handle;
@@ -445,6 +457,13 @@ export function planBrains(ws: Workspace, parseYaml: ParseYaml): BrainPlan[] {
         dir,
       );
       want = renderTree(brainTemplateDir(), tokensFor(orgSpec, spec));
+      const caller = moduleCaller(
+        org,
+        mods,
+        { handle: spec.handle, dir, secretPrefix: spec.secretPrefix },
+        orgSpec.opsRepo,
+      );
+      if (caller) want.set(callerPath(spec.handle), caller);
     } catch (err) {
       out.push({
         ...base,
@@ -481,7 +500,12 @@ export function planBrains(ws: Workspace, parseYaml: ParseYaml): BrainPlan[] {
     for (const rel of callerFiles(root)) {
       if (want.has(rel)) continue;
       const text = readFileSync(join(root, rel), "utf8");
-      if (!text.includes(`${orgSpec.opsRepo}/.github/workflows/session.yaml`)) continue;
+      if (
+        !text.includes(`${orgSpec.opsRepo}/.github/workflows/session.yaml`) &&
+        !text.includes(CALLER_MARK)
+      ) {
+        continue;
+      }
       base.files.push({ rel, kind: "generated", verdict: "obsolete" });
     }
     out.push(base);

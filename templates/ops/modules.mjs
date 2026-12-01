@@ -22,6 +22,10 @@
  *     - { id: post, run: jobs/post.mjs, button: Post }
  *     - { id: join, run: jobs/join.mjs, after: search-console.weekly }
  *   data: data/umami/                  where its jobs write, in the owner's brain repo
+ *   mcp:                               a service its staff can call in their runs
+ *     url: https://mcp.example.com/mcp
+ *     headers:
+ *       Authorization: Bearer ${token}
  *   pages:
  *     - { id: traffic, title: Traffic, file: pages/traffic.yaml }
  *   setup:                             the portal's walkthrough, one step at a time
@@ -32,6 +36,9 @@
  *
  * Beside it, `README.md` says what the module is for, and `STAFF.md`, when there is one, is what
  * the staff it is given to are told about it.
+ *
+ * A connector from the catalogue is a module too, one that only gives staff a service. Those are
+ * described by connectors.mjs, and turned on in the same `modules:` block.
  *
  * org.yaml says which modules this org has turned on, whose they are, and their settings:
  *
@@ -48,7 +55,9 @@
  */
 
 import * as nodeFs from "node:fs";
-import { join } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CATALOGUE, isService } from "./connectors.mjs";
 
 /** The contract this copy understands. A module that asks for more needs a newer roster. */
 export const CONTRACT = 1;
@@ -106,6 +115,7 @@ function broken(id, problem) {
     uses: [],
     jobs: [],
     data: null,
+    mcp: null,
     pages: [],
     setup: [],
     problems: [problem],
@@ -127,6 +137,7 @@ export function describeModule(folder, raw, has = () => true) {
 
   m.id = str(raw.id) || folder;
   if (!MODULE_ID.test(m.id)) p(`"${m.id}" is not a usable id: lower case letters, digits and -, starting with a letter`);
+  if (CATALOGUE[m.id]) p(`${m.id} is a connector roster ships, so a module cannot have that id`);
   if (m.id !== folder) p(`its id is ${m.id} but its folder is modules/${folder}/`);
   m.name = str(raw.name) || m.id;
   m.summary = str(raw.summary);
@@ -197,6 +208,23 @@ export function describeModule(folder, raw, has = () => true) {
     p(`its data goes to ${m.data}, which should be a folder under data/`);
   }
   if (m.jobs.length && m.data === null) m.data = `data/${m.id}/`;
+
+  if (raw.mcp !== undefined && raw.mcp !== null) {
+    const x = raw.mcp;
+    if (typeof x !== "object" || Array.isArray(x)) p("mcp should be a map with a url or a command");
+    else {
+      const strs = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, w]) => [k, str(w)])) : {});
+      m.mcp = { url: str(x.url), command: str(x.command), headers: strs(x.headers), env: strs(x.env) };
+      if (Boolean(m.mcp.url) === Boolean(m.mcp.command)) p("mcp needs exactly one of url or command");
+      if (m.mcp.url && !/^https:\/\//.test(m.mcp.url)) p("mcp's url should start with https://");
+      const filled = [m.mcp.url, m.mcp.command, ...Object.values(m.mcp.headers), ...Object.values(m.mcp.env)];
+      for (const t of filled) {
+        for (const [, k] of t.matchAll(/\$\{([A-Za-z0-9_-]+)\}/g)) {
+          if (!fields.has(k)) p(`mcp fills in \${${k}}, which is not a config or credential`);
+        }
+      }
+    }
+  }
 
   const pageIds = new Set();
   m.pages = list(raw.pages).map((g, i) => {
@@ -282,7 +310,9 @@ export function enabledModules(org, mods) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
   const handles = new Set((org.staff ?? []).map((s) => s.handle));
   const on = new Set(Object.keys(raw));
-  return Object.entries(raw).map(([id, entry]) => {
+  return Object.entries(raw)
+    .filter(([id, entry]) => !isService(id, entry ?? {}))
+    .map(([id, entry]) => {
     entry = entry ?? {};
     const mod = mods.find((m) => m.id === id) ?? null;
     const staff = list(entry.staff).map(String);
@@ -316,8 +346,45 @@ export function enabledModules(org, mods) {
       if (c.pattern && !new RegExp(c.pattern).test(String(v))) p(`${c.id} does not look like a ${c.label.toLowerCase()}`);
     }
     for (const u of mod.uses) if (!on.has(u)) p(`${mod.name} uses ${u}, which this org has not turned on`);
+    if (mod.mcp && !out.owner && !staff.length) p(`${mod.name} gives staff a service, and nobody is given it`);
+    for (const j of mod.jobs.filter((x) => x.after)) {
+      const [other] = j.after.split(".");
+      const theirs = raw[other];
+      if (other !== id && theirs && String(theirs.owner ?? "") !== String(out.owner ?? "")) {
+        p(`job ${j.id} runs after ${j.after}, so ${mod.name} and ${other} need the same owner`);
+      }
+    }
     return out;
   });
+}
+
+/**
+ * Turned-on modules with an `mcp:` part, as connectors.mjs describes a service, so a run wires
+ * them up beside the catalogue's. The owner and the staff both get it. Settings are filled in
+ * here; keys are filled in by the run, which is the only place they exist.
+ */
+export function mcpServices(org, mods) {
+  return enabledModules(org, mods)
+    .filter((e) => e.module?.mcp)
+    .map((e) => {
+      const fill = (t) => t.replace(/\$\{([A-Za-z0-9_-]+)\}/g, (all, k) => (k in e.settings ? e.settings[k] : `\${${k}}`));
+      const x = e.module.mcp;
+      const filled = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fill(v)]));
+      return {
+        id: e.id,
+        name: e.name,
+        known: false,
+        catalogue: null,
+        staff: [...new Set([e.owner, ...e.staff].filter(Boolean))],
+        readOnly: false,
+        auth: "key",
+        portal: null,
+        settings: e.settings,
+        secrets: e.secrets,
+        problem: e.problems[0] ?? null,
+        entry: x.url ? { url: fill(x.url), headers: filled(x.headers) } : { command: fill(x.command), env: filled(x.env) },
+      };
+    });
 }
 
 /** The modules one staff member is given: the ones they own, and the ones they are listed on. */
@@ -427,4 +494,240 @@ export function validCron(cron) {
     fields.length === 5 &&
     fields.every((f) => /^(\*|\d+(-\d+)?)(\/\d+)?(,(\d+(-\d+)?)(\/\d+)?)*$/.test(f))
   );
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Running jobs                                                                               */
+/* ------------------------------------------------------------------------------------------ */
+
+/**
+ * The jobs one run of a staff member's modules workflow should do, in order.
+ *
+ * A scheduled run names the cron that fired, and every scheduled job owned by this staff member
+ * on that cron runs. A run from the portal names one module and job, which runs whatever starts
+ * it, so "Run now" works on a scheduled job too. Either way, each job that finishes is followed
+ * by the jobs that run `after` it, once each.
+ */
+export function jobsToRun(org, mods, { owner, schedule = "", module = "", job = "" }) {
+  const mine = enabledModules(org, mods).filter((e) => e.owner === owner && e.module && !e.problems.length);
+  const first = module
+    ? mine.filter((e) => e.id === module).flatMap((e) => e.module.jobs.filter((j) => j.id === job).map((j) => ({ entry: e, job: j })))
+    : mine.flatMap((e) => e.module.jobs.filter((j) => j.schedule && norm(j.schedule) === norm(schedule)).map((j) => ({ entry: e, job: j })));
+  return first;
+}
+
+/** The jobs that run straight after one, among the same owner's modules. */
+export function jobsAfter(org, mods, owner, moduleId, jobId) {
+  return enabledModules(org, mods)
+    .filter((e) => e.owner === owner && e.module && !e.problems.length)
+    .flatMap((e) => e.module.jobs.filter((j) => j.after === `${moduleId}.${jobId}`).map((j) => ({ entry: e, job: j })));
+}
+
+function norm(cron) {
+  return String(cron).trim().split(/\s+/).join(" ");
+}
+
+/** What a job may read, and nothing else: no token, no other module's keys. */
+export function jobEnv(entry, job, { secrets = {}, brainDir, uses = {}, input = "", org = "" }) {
+  const credentials = {};
+  for (const s of entry.secrets) if (secrets[s.name]) credentials[s.field] = secrets[s.name];
+  return {
+    PATH: process.env.PATH ?? "",
+    HOME: process.env.HOME ?? "",
+    LANG: process.env.LANG ?? "C.UTF-8",
+    TZ: "UTC",
+    ROSTER_ORG: org,
+    ROSTER_MODULE: entry.id,
+    ROSTER_JOB: job.id,
+    ROSTER_CONFIG: JSON.stringify(entry.settings),
+    ROSTER_CREDENTIALS: JSON.stringify(credentials),
+    ROSTER_INPUT: input,
+    ROSTER_DATA: join(brainDir, entry.module.data ?? `data/${entry.id}/`),
+    ROSTER_USES: JSON.stringify(uses),
+  };
+}
+
+/** Paths a job changed in the brain, from `git status`, so writes outside its data are undone. */
+function changedPaths(git, brainDir) {
+  const out = git(["status", "--porcelain", "-uall", "-z"], brainDir);
+  const paths = [];
+  const parts = out.split("\0").filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    const entry = parts[i];
+    paths.push(entry.slice(3));
+    if (entry[0] === "R" || entry[0] === "C") i++; // a rename names its old path next
+  }
+  return paths;
+}
+
+const RUNS_FILE = "_runs.json";
+const KEEP_RUNS = 30;
+
+/**
+ * Run the jobs, in the owner's brain checkout. Returns what ran and the paths to commit.
+ *
+ * `exec(script, env, cwd)` runs one job and returns { ok, note }; `git(args, cwd)` returns
+ * stdout; `clone(owner)` returns the path of another staff member's brain, for a job that uses
+ * a module they own. All three are passed in, so a test can run the whole thing without a
+ * runner.
+ */
+export async function runJobs({ org, mods, opsDir, brainDir, owner, schedule, module, job, input, secrets, exec, git, clone, now = () => new Date() }) {
+  const first = module ? null : "schedule";
+  const queue = jobsToRun(org, mods, { owner, schedule, module, job }).map((x) => ({
+    ...x,
+    via: first ?? (x.job.button ? "button" : "manual"),
+  }));
+  const done = new Set();
+  const results = [];
+  const keep = new Set();
+  const all = enabledModules(org, mods);
+  while (queue.length) {
+    const { entry, job: j, via } = queue.shift();
+    const key = `${entry.id}.${j.id}`;
+    if (done.has(key)) continue;
+    done.add(key);
+    const data = entry.module.data ?? `data/${entry.id}/`;
+    nodeFs.mkdirSync(join(brainDir, data), { recursive: true });
+
+    const uses = {};
+    for (const u of entry.module.uses) {
+      const other = all.find((x) => x.id === u);
+      if (!other?.module?.data) continue;
+      const where = other.owner === owner ? brainDir : await clone(other.owner);
+      if (where) uses[u] = join(where, other.module.data);
+    }
+
+    const started = now();
+    const before = new Set(changedPaths(git, brainDir));
+    const script = join(opsDir, "modules", entry.id, j.run);
+    let res;
+    try {
+      res = await exec(script, jobEnv(entry, j, { secrets, brainDir, uses, input: module ? input : "", org: org.org ?? "" }), brainDir);
+    } catch (err) {
+      res = { ok: false, note: err.message };
+    }
+
+    // Anything it wrote outside its own data is put back. A module owns one folder.
+    const stray = changedPaths(git, brainDir).filter((p) => !before.has(p) && !p.startsWith(data));
+    for (const p of stray) {
+      try {
+        git(["checkout", "--", p], brainDir);
+      } catch {
+        nodeFs.rmSync(join(brainDir, p), { force: true, recursive: true });
+      }
+    }
+    if (stray.length && res.ok) res = { ok: false, note: `wrote outside ${data}: ${stray.slice(0, 3).join(", ")}` };
+
+    const record = {
+      job: j.id,
+      at: started.toISOString(),
+      seconds: Math.round((now().getTime() - started.getTime()) / 1000),
+      ok: res.ok,
+      trigger: via,
+      ...(res.note ? { note: String(res.note).slice(0, 300) } : {}),
+    };
+    const runsPath = join(brainDir, data, RUNS_FILE);
+    let runs = [];
+    try {
+      runs = JSON.parse(nodeFs.readFileSync(runsPath, "utf8"));
+      if (!Array.isArray(runs)) runs = [];
+    } catch {
+      /* the first run */
+    }
+    nodeFs.writeFileSync(runsPath, `${JSON.stringify([record, ...runs].slice(0, KEEP_RUNS), null, 2)}\n`);
+    keep.add(data);
+    results.push({ module: entry.id, ...record });
+
+    if (res.ok) queue.push(...jobsAfter(org, mods, owner, entry.id, j.id).map((x) => ({ ...x, via: "after" })));
+  }
+  return { results, paths: [...keep] };
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* The runner                                                                                 */
+/* ------------------------------------------------------------------------------------------ */
+
+async function main(argv) {
+  const at = (flag) => {
+    const i = argv.indexOf(flag);
+    return i === -1 ? "" : (argv[i + 1] ?? "");
+  };
+  if (argv[0] !== "run") throw new Error("usage: modules.mjs run --staff <handle> --ops <dir> --brain <dir>");
+  const { execFileSync, spawn } = await import("node:child_process");
+  const { parseYaml } = await import("./compose.mjs");
+  const opsDir = resolvePath(at("--ops") || "roster-ops");
+  const brainDir = resolvePath(at("--brain") || "brain");
+  const owner = at("--staff");
+  const org = parseYaml(nodeFs.readFileSync(join(opsDir, "org.yaml"), "utf8"), "org.yaml");
+  const mods = readModules(opsDir, parseYaml);
+  let secrets = {};
+  try {
+    secrets = JSON.parse(process.env.ROSTER_SECRETS || "{}");
+  } catch {
+    process.stderr.write("::warning::the caller's secrets did not arrive as JSON\n");
+  }
+  const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  const exec = (script, env, cwd) =>
+    new Promise((done) => {
+      const child = spawn(process.execPath, [script], { cwd, env, stdio: "inherit" });
+      const timer = setTimeout(() => child.kill("SIGTERM"), 20 * 60 * 1000);
+      child.on("exit", (code, signal) => {
+        clearTimeout(timer);
+        done(code === 0 ? { ok: true } : { ok: false, note: signal ? `stopped (${signal})` : `exited with ${code}` });
+      });
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        done({ ok: false, note: err.message });
+      });
+    });
+  const clones = new Map();
+  const clone = async (handle) => {
+    if (clones.has(handle)) return clones.get(handle);
+    const entry = (org.staff ?? []).find((s) => s.handle === handle);
+    const token = process.env.GH_TOKEN;
+    let where = null;
+    if (entry && token) {
+      where = join(process.env.RUNNER_TEMP ?? opsDir, `brain-${handle}`);
+      try {
+        execFileSync("git", ["clone", "--quiet", "--depth", "1", `https://x-access-token:${token}@github.com/${org.org}/${entry.dir ?? entry.handle}.git`, where]);
+      } catch {
+        process.stderr.write(`::warning::could not read ${handle}'s brain for a module it owns\n`);
+        where = null;
+      }
+    }
+    clones.set(handle, where);
+    return where;
+  };
+
+  const { results, paths } = await runJobs({
+    org,
+    mods,
+    opsDir,
+    brainDir,
+    owner,
+    schedule: at("--schedule"),
+    module: at("--module"),
+    job: at("--job"),
+    input: process.env.ROSTER_INPUT ?? "",
+    secrets,
+    exec,
+    git,
+    clone,
+  });
+
+  const lines = results.map((r) => `- ${r.ok ? "ok" : "failed"}: ${r.module}.${r.job} (${r.seconds}s)${r.note ? `, ${r.note}` : ""}`);
+  if (!results.length) lines.push("- nothing to run");
+  if (process.env.GITHUB_STEP_SUMMARY) nodeFs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Module jobs\n\n${lines.join("\n")}\n`);
+  process.stderr.write(`${lines.join("\n")}\n`);
+  process.stdout.write(`paths=${paths.join(" ")}\nlabel=${results.map((r) => `${r.module}.${r.job}`).join(", ")}\n`);
+  for (const r of results) if (!r.ok) process.stderr.write(`::error::${r.module}.${r.job}: ${r.note ?? "failed"}\n`);
+  if (results.some((r) => !r.ok)) process.exitCode = 1;
+}
+
+const self = import.meta.url ? fileURLToPath(import.meta.url) : "";
+if (process.argv[1] && self.endsWith("modules.mjs") && resolvePath(process.argv[1]) === resolvePath(self)) {
+  main(process.argv.slice(2)).catch((err) => {
+    process.stderr.write(`::error::modules: ${err.message}\n`);
+    process.exit(1);
+  });
 }

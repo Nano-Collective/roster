@@ -5,9 +5,11 @@
  * VENDORED into every tenant's ops repo, for the same reason agents.mjs is: a run at 07:00 must
  * not depend on npm or on an org the tenant does not control.
  *
- * org.yaml says who gets what, and nothing else:
+ * Connectors are modules that only give staff a service, so org.yaml turns them on under
+ * `modules:`, with who gets what and nothing else (an older org.yaml says `connectors:`, which
+ * is still read):
  *
- *   connectors:
+ *   modules:
  *     sentry:
  *       staff: [cto]
  *     linear:
@@ -276,14 +278,36 @@ export function secretName(id, field) {
 /* ------------------------------------------------------------------------------------------ */
 
 /**
+ * Whether an entry under org.yaml's `modules:` is a service: one from the catalogue, or one
+ * written out longhand with a url or a command. Everything else there is a module folder.
+ */
+export function isService(id, entry) {
+  return Boolean(CATALOGUE[entry?.catalogue ?? id] || entry?.url || entry?.command);
+}
+
+/**
+ * Every service org.yaml turns on, by id. Connectors are modules now, so they are written under
+ * `modules:`; an org.yaml written before that keeps them under `connectors:`, which is still
+ * read, and the first save moves them.
+ */
+export function serviceEntries(org) {
+  const out = {};
+  const map = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+  for (const [id, e] of Object.entries(map(org?.connectors))) out[id] = e ?? {};
+  for (const [id, e] of Object.entries(map(org?.modules))) if (isService(id, e ?? {})) out[id] = e ?? {};
+  return out;
+}
+
+/**
  * Every connector org.yaml declares, merged with its catalogue entry, valid or not. A problem
  * is reported on the entry rather than thrown, so doctor and the portal can say which one is
  * wrong while the others still work.
+ *
+ * `extra` are services that come from module folders with an `mcp:` part, already described by
+ * modules.mjs, which is the only file that reads those folders.
  */
-export function declared(org) {
-  const raw = org?.connectors;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
-  return Object.entries(raw).map(([id, entry]) => describe(id, entry ?? {}));
+export function declared(org, extra = []) {
+  return [...Object.entries(serviceEntries(org)).map(([id, entry]) => describe(id, entry)), ...extra];
 }
 
 function describe(id, entry) {
@@ -338,8 +362,8 @@ function list(v) {
 }
 
 /** The connectors one staff member has, in the order org.yaml lists them. */
-export function connectorsOf(org, handle) {
-  return declared(org).filter((c) => c.staff.includes(handle));
+export function connectorsOf(org, handle, extra = []) {
+  return declared(org, extra).filter((c) => c.staff.includes(handle));
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -508,12 +532,12 @@ function toml(x) {
  * passes one, a test passes a stub. Returns the wiring and, for the summary, what was connected
  * and what was left out and why.
  */
-export async function prepare({ org, handle, permissions, agentId, secrets, dir, fetchToken }) {
+export async function prepare({ org, handle, permissions, agentId, secrets, dir, fetchToken, extra = [] }) {
   const takesTools = CLAUDE.has(agentId);
   const connected = [];
   const skipped = [];
   const servers = [];
-  for (const c of connectorsOf(org, handle)) {
+  for (const c of connectorsOf(org, handle, extra)) {
     if (c.problem) {
       skipped.push({ id: c.id, why: c.problem });
       continue;
@@ -579,77 +603,6 @@ async function portalToken(c, env = process.env) {
 }
 
 /* ------------------------------------------------------------------------------------------ */
-/* Writing org.yaml                                                                           */
-/* ------------------------------------------------------------------------------------------ */
-
-/**
- * org.yaml with its `connectors:` block replaced, everything else as it was.
- *
- * Written as text rather than re-serialised, because org.yaml is a file people edit and comment,
- * and a round trip through a parser would throw their comments away. `entries` maps an id to
- * what goes under it; an empty map removes the block.
- */
-export function withConnectors(text, entries) {
-  const lines = text.split("\n");
-  const start = lines.findIndex((l) => /^connectors:\s*(#.*)?$/.test(l));
-  let end = start;
-  if (start !== -1) {
-    end = start + 1;
-    while (end < lines.length && (lines[end] === "" || /^\s/.test(lines[end]) || /^#/.test(lines[end]))) {
-      if (/^#/.test(lines[end])) {
-        // A comment at the margin belongs to whatever follows it, unless the block goes on after.
-        let next = end + 1;
-        while (next < lines.length && /^#/.test(lines[next])) next++;
-        if (next >= lines.length || !/^\s/.test(lines[next])) break;
-      }
-      end++;
-    }
-    while (end > start + 1 && lines[end - 1] === "") end--;
-  }
-  const block = renderBlock(entries);
-  if (start === -1) {
-    if (!block.length) return text;
-    const body = text.replace(/\n+$/, "");
-    return `${body}\n\n${block.join("\n")}\n`;
-  }
-  const out = [...lines.slice(0, start), ...block, ...lines.slice(end)];
-  return out.join("\n").replace(/\n{3,}/g, "\n\n");
-}
-
-function renderBlock(entries) {
-  const ids = Object.keys(entries ?? {});
-  if (!ids.length) return [];
-  const out = ["connectors:"];
-  for (const id of ids) {
-    out.push(`  ${id}:`);
-    for (const [k, v] of Object.entries(entries[id] ?? {})) {
-      if (v === undefined || v === null || v === "") continue;
-      out.push(...renderValue(k, v, 4));
-    }
-  }
-  return out;
-}
-
-function renderValue(key, v, indent) {
-  const pad = " ".repeat(indent);
-  if (Array.isArray(v)) return [`${pad}${key}: [${v.map(scalar).join(", ")}]`];
-  if (v && typeof v === "object") {
-    const keys = Object.keys(v);
-    if (!keys.length) return [];
-    return [`${pad}${key}:`, ...keys.flatMap((k) => renderValue(k, v[k], indent + 2))];
-  }
-  return [`${pad}${key}: ${scalar(v)}`];
-}
-
-function scalar(v) {
-  if (typeof v === "boolean" || typeof v === "number") return String(v);
-  const s = String(v);
-  return /^[A-Za-z0-9_./@:-]+$/.test(s) && !/^(true|false|null|~|-?\d+)$/.test(s) && !s.includes(": ")
-    ? s
-    : JSON.stringify(s);
-}
-
-/* ------------------------------------------------------------------------------------------ */
 /* The runner                                                                                 */
 /* ------------------------------------------------------------------------------------------ */
 
@@ -682,8 +635,19 @@ async function main(argv) {
     process.stderr.write("::warning::the caller's secrets did not arrive as JSON\n");
   }
 
+  /* Modules with an MCP part are services too. Read here, beside this file, and not failing
+     the run when modules.mjs is older or absent: services from org.yaml still connect. */
+  let extra = [];
+  try {
+    const { readModules, mcpServices } = await import("./modules.mjs");
+    extra = mcpServices(org, readModules(opsDir, parseYaml));
+  } catch (err) {
+    process.stderr.write(`::warning::modules with services were not read: ${err.message}\n`);
+  }
+
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const { connected, skipped, wiring } = await prepare({
+    extra,
     org,
     handle,
     permissions: permissionOf(org, manifest),

@@ -58,6 +58,11 @@ export const enabledModules = framework.enabledModules as (
   org: unknown,
   mods: Module[],
 ) => Enabled[];
+export const withBlock = framework.withBlock as (
+  text: string,
+  key: string,
+  entries: Record<string, Record<string, unknown>>,
+) => string;
 export const withModules = framework.withModules as (
   text: string,
   entries: Record<string, Record<string, unknown>>,

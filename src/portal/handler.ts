@@ -13,6 +13,7 @@ import {
   deleteSecret,
   secretName,
   secretsOn,
+  serviceEntries,
   setConnector,
   storeSecret,
   wrongValue,
@@ -789,7 +790,7 @@ const ROUTES: Record<string, Route> = {
     };
     const id = String(p.id ?? "");
     const known = CATALOGUE[id];
-    const existing = org.connectors?.[id];
+    const existing = serviceEntries(org)[id];
     const handles = new Set((org.staff ?? []).map((s: any) => String(s.handle)));
     const staff = (p.staff ?? []).map(String).filter((h) => handles.has(h));
     if (p.custom || (existing && !known)) {
@@ -892,7 +893,7 @@ const ROUTES: Record<string, Route> = {
     const id = String(p.id ?? "");
     const known = CATALOGUE[id];
     const { org } = await ready(c);
-    const existing = org.connectors?.[id] as { url?: string; auth?: string } | undefined;
+    const existing = serviceEntries(org)[id] as { url?: string; auth?: string } | undefined;
     let resource = known?.oauth?.resource;
     if (!known && (p.custom || existing?.auth === "oauth")) {
       const wrong = customWrong(org, id, p.custom ? String(p.custom.url ?? "") : existing?.url, {
@@ -1687,7 +1688,9 @@ function customWrong(
   { isNew }: { isNew: boolean },
 ): string | null {
   if (CATALOGUE[id]) return `${CATALOGUE[id]!.name} is in the list: add it from there.`;
-  if (isNew && org.connectors?.[id]) return `There is already a connector called ${id}.`;
+  if (isNew && (serviceEntries(org)[id] || org.modules?.[id])) {
+    return `There is already a connector or module called ${id}.`;
+  }
   const problem = declared({ connectors: { [id]: { url: url || undefined } } })[0]?.problem;
   if (problem) return problem;
   let parsed: URL;
@@ -1713,7 +1716,7 @@ async function saveCustom(
   token: string,
 ): Promise<Response> {
   const { portal, actor } = c;
-  const existing = org.connectors?.[id] as Record<string, unknown> | undefined;
+  const existing = serviceEntries(org)[id] as Record<string, unknown> | undefined;
   const entry: Record<string, unknown> = { staff };
   let secret: string | null = null;
   if (custom) {

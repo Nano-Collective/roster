@@ -11,6 +11,7 @@ const ops = join(import.meta.dirname, "..", "templates", "ops");
 const c = (await import(`file://${join(ops, "connectors.mjs")}`)) as any;
 const agents = (await import(`file://${join(ops, "agents.mjs")}`)) as any;
 const { parseYaml } = (await import(`file://${join(ops, "compose.mjs")}`)) as any;
+const { withBlock } = (await import(`file://${join(ops, "modules.mjs")}`)) as any;
 
 const ORG = {
   org: "acme",
@@ -209,7 +210,7 @@ repos:
 `;
 
 test("connectors are added to org.yaml without touching anything else", () => {
-  const out = c.withConnectors(ORG_TEXT, {
+  const out = withBlock(ORG_TEXT, "connectors", {
     sentry: { staff: ["cto"] },
     supabase: { staff: ["cto", "cmo"], project_ref: "abc123", read_only: true },
   });
@@ -224,11 +225,11 @@ test("connectors are added to org.yaml without touching anything else", () => {
 });
 
 test("the block is replaced in place, and comments around it survive", () => {
-  const once = c.withConnectors(ORG_TEXT, { sentry: { staff: ["cto"] } });
+  const once = withBlock(ORG_TEXT, "connectors", { sentry: { staff: ["cto"] } });
   const moved = once
     .replace("connectors:", "connectors:  # services")
     .concat("\n# trailing\nhuman:\n  github: will\n");
-  const twice = c.withConnectors(moved, { linear: { staff: ["cmo"] } });
+  const twice = withBlock(moved, "connectors", { linear: { staff: ["cmo"] } });
   const parsed = parseYaml(twice);
   assert.deepEqual(Object.keys(parsed.connectors), ["linear"]);
   assert.match(twice, /# keep me/);
@@ -237,14 +238,14 @@ test("the block is replaced in place, and comments around it survive", () => {
 });
 
 test("removing the last connector removes the block", () => {
-  const once = c.withConnectors(ORG_TEXT, { sentry: { staff: ["cto"] } });
-  const gone = c.withConnectors(once, {});
+  const once = withBlock(ORG_TEXT, "connectors", { sentry: { staff: ["cto"] } });
+  const gone = withBlock(once, "connectors", {});
   assert.ok(!/connectors:/.test(gone));
   assert.deepEqual(parseYaml(gone).repos, parseYaml(ORG_TEXT).repos);
 });
 
 test("a value that YAML would read as something else is quoted", () => {
-  const out = c.withConnectors("org: acme\n", {
+  const out = withBlock("org: acme\n", "connectors", {
     x: { staff: ["cto"], url: "https://a.b/c?d=1&e=two words" },
   });
   assert.equal(parseYaml(out).connectors.x.url, "https://a.b/c?d=1&e=two words");

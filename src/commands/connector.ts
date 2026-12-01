@@ -7,6 +7,7 @@ import {
   declared,
   deleteSecret,
   secretsOn,
+  serviceEntries,
   setConnector,
   storeSecret,
   wrongValue,
@@ -65,6 +66,7 @@ async function load(opts: Flags) {
     org: string;
     staff?: Array<{ handle: string; dir?: string }>;
     connectors?: Record<string, Record<string, unknown>>;
+    modules?: Record<string, Record<string, unknown>>;
   };
   const file = join(ws.opsDir, "org.yaml");
   const brains = (org.staff ?? []).map((s) => `${org.org}/${s.dir ?? s.handle}`);
@@ -111,7 +113,7 @@ async function list(opts: Flags): Promise<number> {
 async function add(id: string, opts: Flags): Promise<number> {
   const { ws, org, file, text, brains } = await load(opts);
   const known = CATALOGUE[id];
-  const existing = org.connectors?.[id];
+  const existing = serviceEntries(org)[id];
   if (!known && !existing && !opts.url && !opts.command) {
     throw new Error(
       `roster does not know "${id}". Pick one from roster connector list, or give --url or --command`,
@@ -142,7 +144,7 @@ async function add(id: string, opts: Flags): Promise<number> {
   const next = setConnector(text, org, id, entry);
   const after = declared({
     ...org,
-    connectors: { ...(org.connectors ?? {}), [id]: { ...(existing ?? {}), ...entry } },
+    modules: { ...serviceEntries(org), [id]: { ...(existing ?? {}), ...entry } },
   }).find((c) => c.id === id)!;
   if (after.problem) throw new Error(after.problem);
 

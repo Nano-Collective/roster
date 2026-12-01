@@ -1,6 +1,7 @@
 // @ts-expect-error: vendored plain JS, with no types on purpose
 import * as framework from "../../templates/ops/connectors.mjs";
 import type { GitHub } from "./github.js";
+import { withBlock } from "./modules.js";
 import { sealForGitHub } from "./sealedbox.js";
 
 /**
@@ -55,10 +56,10 @@ interface Entry {
 export const CATALOGUE = framework.CATALOGUE as Record<string, Entry>;
 export const declared = framework.declared as (org: unknown) => Declared[];
 export const secretName = framework.secretName as (id: string, field: string) => string;
-export const withConnectors = framework.withConnectors as (
-  text: string,
-  entries: Record<string, Record<string, unknown>>,
-) => string;
+export const isService = framework.isService as (id: string, entry: unknown) => boolean;
+export const serviceEntries = framework.serviceEntries as (
+  org: unknown,
+) => Record<string, Record<string, unknown>>;
 
 /** The catalogue as the page reads it: the same entries, without the functions. */
 export function catalogueView() {
@@ -278,18 +279,29 @@ async function publicKey(gh: GitHub, scope: string): Promise<{ key: string; key_
 /**
  * org.yaml with one connector set, as `entries` would have it. Everything that is not the
  * connector's own setting is kept from what was there, so a hand-written field survives.
+ *
+ * Connectors are written under `modules:`, beside the org's module folders, and any still under
+ * the old `connectors:` move there on the way, so an org.yaml has one place for both.
  */
 export function setConnector(
   text: string,
-  org: { connectors?: Record<string, Record<string, unknown>> | null },
+  org: {
+    connectors?: Record<string, Record<string, unknown>> | null;
+    modules?: Record<string, Record<string, unknown>> | null;
+  },
   id: string,
   entry: Record<string, unknown> | null,
 ): string {
-  const current = { ...(org.connectors ?? {}) };
+  const current = serviceEntries(org);
   if (entry === null) delete current[id];
   else current[id] = { ...(current[id] ?? {}), ...entry };
   for (const [k, v] of Object.entries(current[id] ?? {})) {
     if (v === undefined || v === null || v === "" || v === false) delete current[id]![k];
   }
-  return withConnectors(text, current);
+  const modules: Record<string, Record<string, unknown>> = {};
+  for (const [mid, e] of Object.entries(org.modules ?? {})) {
+    if (!isService(mid, e ?? {})) modules[mid] = e ?? {};
+  }
+  Object.assign(modules, current);
+  return withBlock(withBlock(text, "connectors", {}), "modules", modules);
 }

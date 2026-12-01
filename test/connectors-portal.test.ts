@@ -131,7 +131,7 @@ test("saving stores the key where GitHub can open it, and org.yaml says who has 
   const org = readFileSync(join(root, "roster-ops", "org.yaml"), "utf8");
   assert.match(
     org,
-    /connectors:\n {2}supabase:\n {4}staff: \[cto\]\n {4}read_only: true\n {4}project_ref: abc123/,
+    /modules:\n {2}supabase:\n {4}staff: \[cto\]\n {4}read_only: true\n {4}project_ref: abc123/,
   );
   assert.ok(!org.includes("sbp_secret"), "a key never goes in org.yaml");
   assert.equal(fake.writes.at(-1)!.message, "portal: connect Supabase");

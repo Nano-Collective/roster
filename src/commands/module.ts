@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitAndPush } from "../lib/commit.js";
-import { deleteSecret, storeSecret } from "../lib/connectors.js";
+import { CATALOGUE, declared, deleteSecret, storeSecret } from "../lib/connectors.js";
 import { localGitHub } from "../lib/localtoken.js";
 import {
   builtinIds,
@@ -11,7 +11,10 @@ import {
   readModules,
   setModule,
 } from "../lib/modules.js";
-import { findWorkspace, loadComposer, readOrg } from "../lib/workspace.js";
+import { callerChanges } from "../lib/modulesplan.js";
+import { specFromManifest } from "../lib/render.js";
+import { findWorkspace, loadComposer, readOrg, type Workspace } from "../lib/workspace.js";
+import { connectorCommand } from "./connector.js";
 import { readSecret } from "./credential.js";
 
 export const moduleHelp = `
@@ -52,6 +55,10 @@ export async function moduleCommand(argv: string[]): Promise<number> {
     if (sub === "validate") return await validate(name, opts);
     if (!name) throw new Error(`roster module ${sub} needs an id. See roster module list`);
     if (sub === "new") return await create(name, opts);
+    // A connector is a module that only gives staff a service, and keeps its own steps.
+    if ((sub === "enable" || sub === "disable") && CATALOGUE[name]) {
+      return await connectorCommand([sub === "enable" ? "add" : "remove", name, ...rest]);
+    }
     if (sub === "enable") return await enable(name, opts);
     if (sub === "disable") return await disable(name, opts);
     throw new Error(`unknown subcommand ${sub}. One of: list, new, validate, enable, disable`);
@@ -102,6 +109,14 @@ async function list(opts: Flags): Promise<number> {
     if (m.problems.length)
       out.push(`      ! ${m.problems.length} problem(s): roster module validate ${m.id}`);
   }
+  const services = declared(org);
+  out.push("", "  Services for staff (connectors)");
+  for (const c of services) {
+    out.push(`    ${c.id.padEnd(20)} ${c.name.padEnd(26)} for ${c.staff.join(", ") || "nobody"}`);
+    if (c.problem) out.push(`      ! ${c.problem}`);
+  }
+  const more = Object.keys(CATALOGUE).filter((cid) => !services.some((c) => c.catalogue === cid));
+  out.push(`    ${services.length ? "also" : "available"}: ${more.join(", ")}`);
   out.push(
     "",
     "  roster module enable <id> to turn one on, roster module new <id> to start one.",
@@ -239,6 +254,7 @@ async function enable(id: string, opts: Flags): Promise<number> {
 
   writeFileSync(file, next);
   report(commitAndPush(ws.opsDir, ["org.yaml"], `roster: turn on ${mod.name}`));
+  await syncCallers(ws, opts);
   return 0;
 }
 
@@ -269,6 +285,7 @@ async function disable(id: string, opts: Flags): Promise<number> {
   }
   writeFileSync(file, setModule(text, org, id, null));
   report(commitAndPush(ws.opsDir, ["org.yaml"], `roster: turn off ${e.name}`));
+  await syncCallers(ws, opts);
   return 0;
 }
 
@@ -320,4 +337,44 @@ function parseFlags(argv: string[]): Flags {
     } else throw new Error(`unknown flag ${flag}`);
   }
   return out;
+}
+
+/**
+ * Write each brain's modules workflow to match org.yaml as it now is, and commit it there. A
+ * brain not checked out here is named, so the person knows `roster upgrade` will catch it up.
+ */
+async function syncCallers(ws: Workspace, opts: Flags): Promise<void> {
+  const { org, mods } = await load(opts);
+  const { parseYaml } = await loadComposer(ws.opsDir);
+  const staff = (org.staff ?? []).flatMap((s) => {
+    const dir = s.dir ?? s.handle;
+    const manifest = join(ws.root, dir, "staff.yaml");
+    if (!existsSync(manifest)) return [];
+    const spec = specFromManifest(parseYaml(readFileSync(manifest, "utf8"), "staff.yaml"), dir);
+    return [{ handle: s.handle, dir, secretPrefix: spec.secretPrefix }];
+  });
+  const changes = callerChanges(org, mods, staff, `${org.org}/${ws.opsName}`, (dir, path) => {
+    const full = join(ws.root, dir, path);
+    return existsSync(full) ? readFileSync(full, "utf8") : undefined;
+  });
+  for (const c of changes) {
+    const full = join(ws.root, c.dir, c.path);
+    if (c.text === null) rmSync(full, { force: true });
+    else {
+      mkdirSync(join(full, ".."), { recursive: true });
+      writeFileSync(full, c.text);
+    }
+    const done = commitAndPush(join(ws.root, c.dir), [c.path], "roster: the modules workflow");
+    process.stdout.write(
+      done.pushed
+        ? `  ${c.text === null ? "removed" : "wrote"} ${c.dir}/${c.path} (${done.sha})\n`
+        : `  ${c.dir}/${c.path}: ${done.note}\n`,
+    );
+  }
+  const missing = (org.staff ?? []).filter((s) => !staff.some((x) => x.handle === s.handle));
+  if (missing.length) {
+    process.stdout.write(
+      `  ${missing.map((s) => s.handle).join(", ")} not checked out here: roster upgrade --apply there writes their modules workflow.\n`,
+    );
+  }
 }

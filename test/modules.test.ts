@@ -245,3 +245,232 @@ test("writing org.yaml keeps the comments and the rest of the file", () => {
   assert.equal(parseYaml(none).modules, undefined);
   assert.match(none, /staff:\n {2}- \{ handle: cmo \}/);
 });
+
+const c = (await import(`file://${join(ops, "connectors.mjs")}`)) as any;
+const { setConnector } = await import("../src/lib/connectors.js");
+
+test("connectors are modules: saving one moves the old connectors: block under modules:", () => {
+  const text = `org: acme\nstaff:\n  - { handle: cto }\n\nconnectors:\n  sentry:\n    staff: [cto]\n\nmodules:\n  umami:\n    owner: cmo\n`;
+  const org = parseYaml(text);
+  const after = setConnector(text, org, "linear", { staff: ["cto"] });
+  const read = parseYaml(after);
+  assert.equal(read.connectors, undefined);
+  assert.deepEqual(Object.keys(read.modules), ["umami", "sentry", "linear"]);
+  assert.deepEqual(
+    c.declared(read).map((x: any) => x.id),
+    ["sentry", "linear"],
+    "the module folder is not read as a service",
+  );
+  assert.deepEqual(
+    m.enabledModules(read, []).map((x: any) => x.id),
+    ["umami"],
+    "and a service is not read as a module folder",
+  );
+  // An org.yaml from before is still read as it is.
+  assert.deepEqual(
+    c.declared(org).map((x: any) => x.id),
+    ["sentry"],
+  );
+});
+
+test("a module with an mcp part is a service its owner and staff get, with its own key", async () => {
+  const yaml = `id: tracker
+name: Tracker
+summary: Issues from our own tracker.
+roster: 1
+config:
+  - { id: team, label: Team }
+credentials:
+  - { id: token, label: API key }
+mcp:
+  url: https://mcp.example.com/\${team}/mcp
+  headers:
+    Authorization: Bearer \${token}
+`;
+  const mods = opsWith({ "modules/tracker/module.yaml": yaml, "modules/tracker/README.md": "x" });
+  assert.deepEqual(mods[0].problems, []);
+  const org = { ...ORG, modules: { tracker: { staff: ["cto"], team: "core" } } };
+  const extra = m.mcpServices(org, mods);
+  const run = await c.prepare({
+    org,
+    handle: "cto",
+    permissions: "write",
+    agentId: "claude",
+    secrets: { MODULE_TRACKER_TOKEN: "t-1" },
+    dir: tmpdir(),
+    fetchToken: async () => "",
+    extra,
+  });
+  assert.deepEqual(
+    run.connected.map((x: any) => x.id),
+    ["tracker"],
+  );
+  const wired = JSON.stringify(run.wiring.files);
+  assert.match(wired, /https:\/\/mcp\.example\.com\/core\/mcp/);
+  assert.match(wired, /Bearer t-1/);
+
+  const bad = opsWith({
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: module.yaml spells a field this way
+    "modules/tracker/module.yaml": yaml.replace("${token}", "${secret}"),
+    "modules/tracker/README.md": "x",
+  });
+  assert.ok(bad[0].problems.some((p: string) => /fills in \$\{secret\}/.test(p)));
+  const named = opsWith({
+    "modules/sentry/module.yaml": yaml.replace("id: tracker", "id: sentry"),
+    "modules/sentry/README.md": "x",
+  });
+  assert.ok(named[0].problems.some((p: string) => /connector roster ships/.test(p)));
+});
+
+/* ------------------------------ jobs ------------------------------ */
+
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+
+const { callerChanges, moduleCaller, moduleCrons } = await import("../src/lib/modulesplan.js");
+
+/** A real ops folder and a real brain git repo, so the runner's git checks are the real ones. */
+function jobWorld() {
+  const root = mkdtempSync(join(tmpdir(), "roster-jobs-"));
+  const opsDir = join(root, "ops");
+  const brainDir = join(root, "brain");
+  const write = (base: string, rel: string, text: string) => {
+    mkdirSync(dirname(join(base, rel)), { recursive: true });
+    writeFileSync(join(base, rel), text);
+  };
+  for (const [rel, text] of Object.entries({
+    ...umamiFiles,
+    ...composed("report", ["umami"], "umami.weekly"),
+  }))
+    write(opsDir, rel, text);
+  mkdirSync(brainDir);
+  const git = (args: string[], cwd: string) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  git(["init", "-q"], brainDir);
+  write(brainDir, "STATE.md", "state\n");
+  git(["add", "."], brainDir);
+  git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], brainDir);
+  const mods = m.readModules(opsDir, parseYaml);
+  return { root, opsDir, brainDir, git, mods, write };
+}
+
+const JOB_ORG = {
+  ...ORG,
+  modules: { umami: { owner: "cmo", site: "ab12" }, report: { owner: "cmo" } },
+};
+
+test("a scheduled run does its jobs, then what runs after them, and records each", async () => {
+  const w = jobWorld();
+  try {
+    const seen: any[] = [];
+    const { results, paths } = await m.runJobs({
+      org: JOB_ORG,
+      mods: w.mods,
+      opsDir: w.opsDir,
+      brainDir: w.brainDir,
+      owner: "cmo",
+      schedule: "0  6 * * 1",
+      secrets: { MODULE_UMAMI_TOKEN: "k", CMO_APP_PRIVATE_KEY: "never" },
+      git: w.git,
+      clone: async () => null,
+      exec: async (script: string, env: any) => {
+        seen.push({ script, env });
+        w.write(env.ROSTER_DATA, "out.json", "{}");
+        return { ok: true };
+      },
+    });
+    assert.deepEqual(
+      results.map((r: any) => `${r.module}.${r.job}:${r.trigger}`),
+      ["umami.weekly:schedule", "report.join:after"],
+    );
+    assert.deepEqual(paths, ["data/umami/", "data/report/"]);
+    const env = seen[0].env;
+    assert.deepEqual(JSON.parse(env.ROSTER_CREDENTIALS), { token: "k" }, "its own key only");
+    assert.deepEqual(JSON.parse(env.ROSTER_CONFIG), { site: "ab12" });
+    assert.ok(!JSON.stringify(env).includes("never"), "no other secret reaches a job");
+    assert.equal(JSON.parse(seen[1].env.ROSTER_USES).umami, join(w.brainDir, "data/umami/"));
+    const runs = JSON.parse(readFileSync(join(w.brainDir, "data/umami/_runs.json"), "utf8"));
+    assert.equal(runs[0].ok, true);
+    assert.equal(runs[0].job, "weekly");
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("a job that writes outside its data is undone and fails, and nothing runs after it", async () => {
+  const w = jobWorld();
+  try {
+    const { results } = await m.runJobs({
+      org: JOB_ORG,
+      mods: w.mods,
+      opsDir: w.opsDir,
+      brainDir: w.brainDir,
+      owner: "cmo",
+      module: "umami",
+      job: "weekly",
+      secrets: {},
+      git: w.git,
+      clone: async () => null,
+      exec: async () => {
+        w.write(w.brainDir, "STATE.md", "vandalised\n");
+        w.write(w.brainDir, "memory/new.md", "x");
+        return { ok: true };
+      },
+    });
+    assert.equal(results.length, 1);
+    assert.equal(results[0].ok, false);
+    assert.match(results[0].note, /wrote outside data\/umami\//);
+    assert.equal(readFileSync(join(w.brainDir, "STATE.md"), "utf8"), "state\n");
+    assert.ok(!existsSync(join(w.brainDir, "memory/new.md")));
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("nothing runs for another owner's cron, or for a module with problems", async () => {
+  const w = jobWorld();
+  try {
+    const none = m.jobsToRun({ ...JOB_ORG }, w.mods, { owner: "cto", schedule: "0 6 * * 1" });
+    assert.deepEqual(none, []);
+    const broken = m.jobsToRun({ ...JOB_ORG, modules: { umami: { owner: "cmo" } } }, w.mods, {
+      owner: "cmo",
+      schedule: "0 6 * * 1",
+    });
+    assert.deepEqual(broken, [], "umami without its site setting does not run");
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test("the modules workflow carries every cron its owner's modules fire on, and only theirs", () => {
+  const w = jobWorld();
+  try {
+    const cmo = { handle: "cmo", dir: "cmo", secretPrefix: "CMO" };
+    const text = moduleCaller(JOB_ORG, w.mods, cmo, "acme/roster-ops")!;
+    assert.match(text, /- cron: "0 6 \* \* 1"/);
+    assert.match(text, /uses: acme\/roster-ops\/\.github\/workflows\/module-job\.yaml@main/);
+    assert.match(text, /secret_prefix: CMO/);
+    assert.match(text, /group: cmo-modules/);
+    assert.match(text, /Jobs: umami\.weekly, report\.join/);
+    assert.deepEqual(moduleCrons(JOB_ORG, w.mods, "cmo"), ["0 6 * * 1"]);
+    assert.equal(moduleCaller(JOB_ORG, w.mods, { ...cmo, handle: "cto" }, "acme/roster-ops"), null);
+
+    const have: Record<string, string> = {
+      "cto/.github/workflows/cto-modules.yaml": text.replaceAll("cmo", "cto"),
+      "cmo/.github/workflows/cmo-modules.yaml": "name: mine, by hand\n",
+    };
+    const changes = callerChanges(
+      JOB_ORG,
+      w.mods,
+      [cmo, { handle: "cto", dir: "cto", secretPrefix: "CTO" }],
+      "acme/roster-ops",
+      (dir: string, path: string) => have[`${dir}/${path}`],
+    );
+    assert.deepEqual(
+      changes.map((c: any) => `${c.dir}:${c.text === null ? "delete" : "write"}`),
+      ["cto:delete"],
+      "a hand-written file is left alone, and one cto no longer needs goes",
+    );
+  } finally {
+    rmSync(w.root, { recursive: true, force: true });
+  }
+});

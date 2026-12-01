@@ -1,0 +1,121 @@
+name: roster module jobs
+
+# The jobs of the modules one staff member owns. Called by `<staff>-modules.yaml` in their brain
+# repo, which roster generates from org.yaml's `modules:`; it lives here, in the ops repo, for
+# the same reason session.yaml does.
+#
+# There is no agent in this. Each job is a script in modules/<id>/, run with only its own
+# module's settings and keys, writing only under its module's data folder in the brain. What it
+# wrote is committed here, with a line in data/<id>/_runs.json saying how it went, which is what
+# the portal reads back.
+
+on:
+  workflow_call:
+    inputs:
+      staff:
+        required: true
+        type: string
+      ops_repo:
+        required: true
+        type: string
+      # Which of the caller's secrets are this staff member's App, as session.yaml reads them.
+      secret_prefix:
+        required: true
+        type: string
+      # The cron that fired, on a scheduled run. Every scheduled job on it runs.
+      schedule:
+        required: false
+        default: ""
+        type: string
+      # Or one job, from the portal's Run now or a module's button.
+      module:
+        required: false
+        default: ""
+        type: string
+      job:
+        required: false
+        default: ""
+        type: string
+      # What a button passes its job, such as which draft to post.
+      input:
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The App's token, not the job's: it can read the other brains a module uses, and a push
+      # made with it is the staff member's, like everything else in their repo.
+      - name: Mint the token
+        id: token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets[format('{0}_APP_ID', inputs.secret_prefix)] }}
+          private-key: ${{ secrets[format('{0}_APP_PRIVATE_KEY', inputs.secret_prefix)] }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Check out the org brain
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.ops_repo }}
+          path: roster-ops
+          token: ${{ steps.token.outputs.token }}
+
+      - name: Check out the brain
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          path: brain
+          token: ${{ steps.token.outputs.token }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Inputs reach the script through the environment, never spelled into the command, so a
+      # button's input cannot become shell.
+      - name: Run the jobs
+        id: run
+        env:
+          ROSTER_SECRETS: ${{ toJSON(secrets) }}
+          ROSTER_INPUT: ${{ inputs.input }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          STAFF: ${{ inputs.staff }}
+          SCHEDULE: ${{ inputs.schedule }}
+          MODULE: ${{ inputs.module }}
+          JOB: ${{ inputs.job }}
+        run: >-
+          node roster-ops/modules.mjs run --staff "$STAFF" --ops roster-ops --brain brain
+          --schedule "$SCHEDULE" --module "$MODULE" --job "$JOB" >> "$GITHUB_OUTPUT"
+
+      # Even after a failure: the failure is in _runs.json, and that is how the portal knows.
+      - name: Commit what they wrote
+        if: always() && steps.run.outputs.paths != ''
+        working-directory: brain
+        env:
+          SLUG: ${{ steps.token.outputs.app-slug }}
+          PATHS: ${{ steps.run.outputs.paths }}
+          LABEL: ${{ steps.run.outputs.label }}
+        run: |
+          set -euo pipefail
+          git config user.name "$SLUG[bot]"
+          git config user.email "$SLUG[bot]@users.noreply.github.com"
+          # shellcheck disable=SC2086
+          git add -A -- $PATHS
+          if git diff --cached --quiet; then
+            echo "Nothing new."
+            exit 0
+          fi
+          git commit --quiet -m "data: $LABEL"
+          for attempt in 1 2 3; do
+            if git pull --rebase --quiet && git push --quiet; then exit 0; fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push what the jobs wrote"
+          exit 1
