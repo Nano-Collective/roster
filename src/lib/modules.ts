@@ -29,7 +29,15 @@ export interface Module {
   config: Array<ModuleField & { required: boolean }>;
   credentials: Array<ModuleField & { secret: string }>;
   uses: string[];
-  jobs: Array<{ id: string; run: string; schedule: string; button: string; after: string }>;
+  jobs: Array<{
+    id: string;
+    run: string;
+    schedule: string;
+    button: string;
+    after: string;
+    /** The title of the issue a failure files on the owner's tracker, when there is one. */
+    alert: string;
+  }>;
   data: string | null;
   pages: Array<{ id: string; title: string; file: string }>;
   setup: Array<{ say: string; link: string; ask: string; run: string }>;

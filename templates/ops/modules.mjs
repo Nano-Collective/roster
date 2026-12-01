@@ -21,6 +21,9 @@
  *     - { id: weekly, run: jobs/weekly.mjs, schedule: "0 6 * * 1" }
  *     - { id: post, run: jobs/post.mjs, button: Post }
  *     - { id: join, run: jobs/join.mjs, after: search-console.weekly }
+ *     - { id: check, run: check.mjs, schedule: "30 6 * * *", alert: The site is down }
+ *                                      `alert`: a failure files an issue on the owner's tracker,
+ *                                      under that title, and the next good run closes it
  *   data: data/umami/                  where its jobs write, in the owner's brain repo
  *   mcp:                               a service its staff can call in their runs
  *     url: https://mcp.example.com/mcp
@@ -189,7 +192,7 @@ export function describeModule(folder, raw, has = () => true) {
   const jobIds = new Set();
   m.jobs = list(raw.jobs).map((j, i) => {
     const id = str(j?.id);
-    const job = { id, run: str(j?.run), schedule: str(j?.schedule), button: str(j?.button), after: str(j?.after) };
+    const job = { id, run: str(j?.run), schedule: str(j?.schedule), button: str(j?.button), after: str(j?.after), alert: str(j?.alert) };
     if (!PART_ID.test(id)) p(`job ${i + 1} needs an id: lower case letters, digits and -`);
     else if (jobIds.has(id)) p(`job ${id} is named twice`);
     jobIds.add(id);
@@ -638,7 +641,7 @@ export async function runJobs({ org, mods, opsDir, brainDir, owner, schedule, mo
     }
     nodeFs.writeFileSync(runsPath, `${JSON.stringify([record, ...runs].slice(0, KEEP_RUNS), null, 2)}\n`);
     keep.add(data);
-    results.push({ module: entry.id, ...record });
+    results.push({ module: entry.id, ...record, alert: j.alert, output: res.output ?? "" });
 
     if (res.ok) queue.push(...jobsAfter(org, mods, owner, entry.id, j.id).map((x) => ({ ...x, via: "after" })));
   }
@@ -654,6 +657,7 @@ async function main(argv) {
     const i = argv.indexOf(flag);
     return i === -1 ? "" : (argv[i + 1] ?? "");
   };
+  if (argv[0] === "alert") return raiseAlerts(at);
   if (argv[0] !== "run") throw new Error("usage: modules.mjs run --staff <handle> --ops <dir> --brain <dir>");
   const { execFileSync, spawn } = await import("node:child_process");
   const { parseYaml } = await import("./compose.mjs");
@@ -671,11 +675,20 @@ async function main(argv) {
   const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" });
   const exec = (script, env, cwd) =>
     new Promise((done) => {
-      const child = spawn(process.execPath, [script], { cwd, env, stdio: "inherit" });
+      const child = spawn(process.execPath, [script], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+      // Shown in the log as it comes, and the end of it kept for an alert.
+      let output = "";
+      const keep = (chunk, to) => {
+        to.write(chunk);
+        output = (output + chunk.toString()).slice(-4000);
+      };
+      child.stdout.on("data", (c) => keep(c, process.stderr));
+      child.stderr.on("data", (c) => keep(c, process.stderr));
       const timer = setTimeout(() => child.kill("SIGTERM"), 20 * 60 * 1000);
       child.on("exit", (code, signal) => {
         clearTimeout(timer);
-        done(code === 0 ? { ok: true } : { ok: false, note: signal ? `stopped (${signal})` : `exited with ${code}` });
+        const note = signal ? `stopped (${signal})` : `exited with ${code}`;
+        done(code === 0 ? { ok: true, output } : { ok: false, note, output });
       });
       child.on("error", (err) => {
         clearTimeout(timer);
@@ -721,9 +734,71 @@ async function main(argv) {
   if (!results.length) lines.push("- nothing to run");
   if (process.env.GITHUB_STEP_SUMMARY) nodeFs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Module jobs\n\n${lines.join("\n")}\n`);
   process.stderr.write(`${lines.join("\n")}\n`);
-  process.stdout.write(`paths=${paths.join(" ")}\nlabel=${results.map((r) => `${r.module}.${r.job}`).join(", ")}\n`);
+  const alerts = results.filter((r) => r.alert).map((r) => ({ title: r.alert, ok: r.ok, module: r.module, job: r.job, output: r.output }));
+  if (alerts.length) nodeFs.writeFileSync(join(process.env.RUNNER_TEMP ?? opsDir, "roster-alerts.json"), JSON.stringify(alerts));
+  process.stdout.write(`paths=${paths.join(" ")}\nlabel=${results.map((r) => `${r.module}.${r.job}`).join(", ")}\nalerts=${alerts.length ? "true" : ""}\n`);
   for (const r of results) if (!r.ok) process.stderr.write(`::error::${r.module}.${r.job}: ${r.note ?? "failed"}\n`);
   if (results.some((r) => !r.ok)) process.exitCode = 1;
+}
+
+/**
+ * The issues a run's alerting jobs leave: one per title on the owner's tracker, opened or added
+ * to when the job failed, closed with a note when it passed. Uses the App's token, read from
+ * GH_TOKEN, because a job itself never holds one.
+ */
+export async function alertActions(alerts, open) {
+  const out = [];
+  for (const a of alerts) {
+    const issue = open.find((i) => i.title === a.title);
+    if (!a.ok) out.push(issue ? { kind: "comment", number: issue.number, alert: a } : { kind: "open", alert: a });
+    else if (issue) out.push({ kind: "close", number: issue.number, alert: a });
+  }
+  return out;
+}
+
+async function raiseAlerts(at) {
+  const { parseYaml } = await import("./compose.mjs");
+  const opsDir = resolvePath(at("--ops") || "roster-ops");
+  const file = join(process.env.RUNNER_TEMP ?? opsDir, "roster-alerts.json");
+  if (!nodeFs.existsSync(file)) return;
+  const alerts = JSON.parse(nodeFs.readFileSync(file, "utf8"));
+  const org = parseYaml(nodeFs.readFileSync(join(opsDir, "org.yaml"), "utf8"), "org.yaml");
+  const people = (Array.isArray(org.humans) ? org.humans : org.human ? [org.human] : []).filter((h) => h?.github && !h.view_only);
+  const repo = process.env.GITHUB_REPOSITORY;
+  const log = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repo}/actions/runs/${process.env.GITHUB_RUN_ID ?? ""}`;
+  const api = async (method, path, body) => {
+    const res = await fetch(`https://api.github.com/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: "application/vnd.github+json", "user-agent": "roster" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) throw new Error(`${res.status} from GitHub ${path}`);
+    return res.json();
+  };
+  const open = await api("GET", `repos/${repo}/issues?state=open&per_page=100`);
+  const when = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+  const body = (a) => {
+    const who = people.length ? `${people.map((h) => `@${h.github}`).join(" ")} ` : "";
+    return `${who}${a.module}.${a.job} failed as of ${when}.
+
+\`\`\`
+${a.output.trim().slice(-3500)}
+\`\`\`
+
+Log: ${log}`;
+  };
+  for (const act of await alertActions(alerts, open.filter((i) => !i.pull_request))) {
+    const a = act.alert;
+    if (act.kind === "open") {
+      await api("POST", `repos/${repo}/issues`, { title: a.title, body: body(a), assignees: people[0] ? [people[0].github] : [] });
+    } else if (act.kind === "comment") {
+      await api("POST", `repos/${repo}/issues/${act.number}/comments`, { body: body(a) });
+    } else {
+      await api("POST", `repos/${repo}/issues/${act.number}/comments`, { body: `Recovered: ${a.module}.${a.job} passed at ${when}.` });
+      await api("PATCH", `repos/${repo}/issues/${act.number}`, { state: "closed" });
+    }
+    process.stderr.write(`${act.kind}: ${a.title}\n`);
+  }
 }
 
 const self = import.meta.url ? fileURLToPath(import.meta.url) : "";

@@ -71,6 +71,7 @@ test("a whole module reads back as written, with nothing wrong", () => {
     schedule: "0 6 * * 1",
     button: "",
     after: "",
+    alert: "",
   });
 });
 
@@ -532,4 +533,36 @@ test("a setting or key can be spelled with _, the way services name them", () =>
   });
   assert.deepEqual(u.problems, []);
   assert.equal(u.credentials[0].secret, "MODULE_UMAMI_API_KEY");
+});
+
+test("an alerting job opens an issue when it fails, adds to it while it fails, and closes it", async () => {
+  const fail = {
+    title: "Sync canary is failing",
+    ok: false,
+    module: "c",
+    job: "check",
+    output: "FAIL",
+  };
+  const pass = { ...fail, ok: true };
+  assert.deepEqual(
+    (await m.alertActions([fail], [])).map((a: any) => a.kind),
+    ["open"],
+  );
+  const open = [{ number: 7, title: "Sync canary is failing" }];
+  assert.deepEqual(
+    (await m.alertActions([fail], open)).map((a: any) => `${a.kind}:${a.number}`),
+    ["comment:7"],
+  );
+  assert.deepEqual(
+    (await m.alertActions([pass], open)).map((a: any) => `${a.kind}:${a.number}`),
+    ["close:7"],
+  );
+  assert.deepEqual(await m.alertActions([pass], []), [], "nothing to stand down");
+  assert.deepEqual(
+    await m
+      .alertActions([fail], [{ number: 8, title: "Something else" }])
+      .then((x: any) => x[0].kind),
+    "open",
+    "only an issue with its exact title is its own",
+  );
 });

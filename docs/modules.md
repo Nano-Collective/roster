@@ -101,7 +101,7 @@ setup:
 | `config` | no | Settings the org fills in, kept in `org.yaml`. Each has an `id`, a `label`, and optionally `required: false`, a `pattern` a value must match, and `multiline: true` for a paste of several lines. |
 | `credentials` | no | Keys, kept as GitHub secrets. Each has an `id`, a `label`, and optionally a `pattern` and `multiline: true`, for a key that is a file, like a service account's JSON. |
 | `uses` | no | Other modules this one builds on. See [Composing](#composing). |
-| `jobs` | no | Work with no agent in it. Each has an `id`, the script it `run`s, and exactly one of `schedule` (a five-field cron in numbers, UTC), `button` (the label of a button in the portal) or `after` (`<module>.<job>`). |
+| `jobs` | no | Work with no agent in it. Each has an `id`, the script it `run`s, and exactly one of `schedule` (a five-field cron in numbers, UTC), `button` (the label of a button in the portal) or `after` (`<module>.<job>`). With `alert: <title>`, a failure files an issue under that title on the owner's tracker, and the next good run closes it. |
 | `data` | no | Where its jobs write, under `data/` in the owner's brain repo. Defaults to `data/<id>/` for a module with jobs. |
 | `pages` | no | Pages in the portal. Each has an `id`, a `title` and a `file`: a `.yaml` page of blocks, or a folder's `index.html`. |
 | `setup` | no | The walkthrough for turning it on. Each step is one of `say` (with an optional `link`), `ask` (a config or credential id) or `run` (a job id). If there is a walkthrough, it has to ask for every key and every required setting. |

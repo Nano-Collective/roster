@@ -42,6 +42,8 @@ on:
         default: ""
         type: string
 
+# Only reading: the App's token does the writing, and a called workflow asking for more than its
+# caller granted fails before it starts.
 permissions:
   contents: read
 
@@ -93,6 +95,14 @@ jobs:
         run: >-
           node roster-ops/modules.mjs run --staff "$STAFF" --ops roster-ops --brain brain
           --schedule "$SCHEDULE" --module "$MODULE" --job "$JOB" >> "$GITHUB_OUTPUT"
+
+      # A job with `alert:` files an issue on this tracker when it fails, and closes it when it
+      # passes again. The App's token, because a job never holds one.
+      - name: Raise or stand down alerts
+        if: always() && steps.run.outputs.alerts == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: node roster-ops/modules.mjs alert --ops roster-ops
 
       # Even after a failure: the failure is in _runs.json, and that is how the portal knows.
       - name: Commit what they wrote
