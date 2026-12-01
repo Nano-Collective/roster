@@ -31,6 +31,8 @@ export interface PageOut {
   files: Record<string, string>;
   /** What a block could not find or did not understand, for the page to say. */
   problems: string[];
+  /** Files its blocks read that nothing has written yet: normal before a job's first run. */
+  missing: string[];
   /** The module's button jobs, so a `files` block can offer one per file. */
   buttons: Array<{ job: string; label: string }>;
 }
@@ -85,6 +87,7 @@ export function readPage(
     kind: page.file.endsWith("index.html") ? "html" : "blocks",
     files: {},
     problems: [],
+    missing: [],
     buttons: e.module.jobs.filter((j) => j.button).map((j) => ({ job: j.id, label: j.button })),
   };
   let size = 0;
@@ -112,7 +115,7 @@ export function readPage(
     const where = homes.get(prefix!);
     if (!where) return out.problems.push(`${name}: that module keeps no data yet`);
     const text = read(where.dir, `${where.data}${rest}`);
-    if (text === undefined) return out.problems.push(`${name} is not there yet`);
+    if (text === undefined) return out.missing.push(name);
     size += text.length;
     if (size > MAX_FILES) return out.problems.push(`${name} was left out: the page is too big`);
     out.files[name] = text;

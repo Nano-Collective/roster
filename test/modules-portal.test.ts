@@ -111,8 +111,10 @@ test("a page is sent with the files its blocks read, and no file outside its dat
   assert.equal(p.title, "Traffic, week by week");
   assert.deepEqual(Object.keys(p.files), ["series.csv"]);
   assert.match(p.files["series.csv"], /2026-11-09,15/);
+  // A file no job has written yet is not a fault: its block says there is no data yet.
+  assert.deepEqual(p.missing, ["missing.csv"]);
   const problems = p.problems.join(" | ");
-  assert.match(problems, /missing\.csv is not there yet/);
+  assert.doesNotMatch(problems, /missing\.csv/);
   assert.match(problems, /block 4 should have a type/);
   assert.match(problems, /STATE\.md is not a file this page can read/);
   assert.ok(!JSON.stringify(p).includes("Chief Technology"), "nothing from another repo");
@@ -150,4 +152,15 @@ test("turning one on writes org.yaml, and says when its workflow could not be wr
   assert.equal(r.body.callers.length, 1);
   assert.equal(r.body.callers[0].path, "cmo/.github/workflows/cmo-modules.yaml");
   assert.equal(r.body.callers[0].ok, false);
+});
+
+test("Run now on a module turned on by hand tries to write its missing workflow", async () => {
+  const t = await setup({ on: true });
+  const r = await t.post("/api/modules/run", { id: "traffic", job: "weekly" });
+  // The fake GitHub starts no workflows and has no Git Data API, so the write is tried and
+  // fails, and the reason the run could not start is what comes back.
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /could not start cmo-modules\.yaml/);
+  const off = await t.post("/api/modules/run", { id: "nope", job: "weekly" });
+  assert.match(off.body.error, /nope is not turned on/);
 });

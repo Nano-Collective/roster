@@ -896,7 +896,21 @@ const ROUTES: Record<string, Route> = {
       job: job.id,
       input: String(p.input ?? "").slice(0, 1000),
     });
-    if (!started.ok) return json({ error: `could not start ${workflow}: ${started.error}` }, 400);
+    if (!started.ok) {
+      // Turned on by hand in org.yaml, before an upgrade wrote the workflow: write it now.
+      const dir = String((org.staff ?? []).find((s: any) => s.handle === e.owner)?.dir ?? e.owner);
+      if (reader(portal)(dir, `.github/workflows/${workflow}`) === undefined) {
+        const callers = await writeCallers(c, org, modulesIn(portal));
+        if (callers.some((x) => x.ok && x.path.endsWith(workflow)))
+          return json(
+            {
+              error: `${workflow} was not in ${brain} yet, so it has been written now. Press again in a minute, once GitHub has picked it up.`,
+            },
+            409,
+          );
+      }
+      return json({ error: `could not start ${workflow}: ${started.error}` }, 400);
+    }
     const run = await findDispatched(actor.gh, brain, workflow, since);
     return json({
       ok: true,

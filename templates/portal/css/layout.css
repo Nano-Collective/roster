@@ -1,6 +1,6 @@
 /* The page frame: sidebar, main column, and the tree-beside-viewer split every screen uses. */
 
-.app{display:grid;grid-template-columns:252px 1fr;min-height:100vh}
+.app{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:100vh}
 /* ---------- sidebar ---------- */
 .side{background:var(--side);border-right:1px solid var(--line);padding:16px 10px 12px;
       position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;
@@ -136,7 +136,7 @@ main{padding:36px 44px 96px;max-width:1220px;overflow-x:clip}
    `align-content:start` is the other half: a grid with a min-height and auto rows stretches
    them by default. */
 @media (max-width:820px){
-  .app{grid-template-columns:1fr;align-content:start}
+  .app{grid-template-columns:minmax(0,1fr);align-content:start}
   .side{position:static;height:auto;border-right:none;border-bottom:1px solid var(--line)}
   .sidefoot{margin-top:0}
 }

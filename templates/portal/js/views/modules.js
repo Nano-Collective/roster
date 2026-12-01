@@ -268,21 +268,33 @@ function walkthrough(node, x, d, close) {
     } else if (step.who) {
       const select = el("select");
       for (const s of d.staff) select.append(el("option", { value: s.handle, textContent: s.name, selected: s.handle === owner }));
-      select.onchange = () => (owner = select.value);
       const keeps = x.jobs.length || x.data;
+      const othersHead = el("h3", { className: "connsub", textContent: "Who else gets it" });
+      const who = el("div", { className: "connstaff" });
+      // Everyone but the owner, who has it already; redrawn when the owner changes.
+      const others = () => {
+        const rest = d.staff.filter((s) => s.handle !== owner);
+        othersHead.hidden = who.hidden = !rest.length;
+        who.replaceChildren(
+          ...rest.map((s) => {
+            const tick = el("input", { type: "checkbox", checked: picked.has(s.handle) });
+            tick.onchange = () => (tick.checked ? picked.add(s.handle) : picked.delete(s.handle));
+            return el("label", { className: "conntick" }, [tick, el("span", { textContent: s.name })]);
+          }),
+        );
+      };
+      select.onchange = () => {
+        owner = select.value;
+        others();
+      };
+      others();
       node.append(
         el("h3", { className: "connsub", textContent: keeps ? "Whose is it" : "Who owns it" }),
         el("p", { className: "sub", textContent: keeps ? "Its data lives in their repo, and its jobs run there." : "Who looks after it." }),
         select,
-        el("h3", { className: "connsub", textContent: "Who else gets it" }),
+        othersHead,
+        who,
       );
-      const who = el("div", { className: "connstaff" });
-      for (const s of d.staff) {
-        const tick = el("input", { type: "checkbox", checked: picked.has(s.handle) });
-        tick.onchange = () => (tick.checked ? picked.add(s.handle) : picked.delete(s.handle));
-        who.append(el("label", { className: "conntick" }, [tick, el("span", { textContent: s.name })]));
-      }
-      node.append(who);
     }
 
     const back = el("button", { className: "ghbtn", textContent: at ? "Back" : "Cancel" });
