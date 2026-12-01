@@ -83,7 +83,10 @@ test("umami: one file per finished week, and a table that never sums visitors", 
   try {
     assert.equal(r.status, 0, r.stderr);
     const lines = r.read("weekly.csv").trim().split("\n");
-    assert.equal(lines[0], "week_start,week_end,views,visits,visitors,bounces,signup,cn_visitors,cn_signup");
+    assert.equal(
+      lines[0],
+      "week_start,week_end,views,visits,visitors,bounces,signup,cn_visitors,cn_signup",
+    );
     assert.ok(lines.length >= 3, "two or three finished weeks in 20 days");
     assert.match(lines[1]!, /,100,40,30,5,3,0,3$/);
     assert.ok(r.has("lifetime.json"));
