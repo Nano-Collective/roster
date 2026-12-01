@@ -514,7 +514,7 @@ test("staff are told about their modules, the org's others, and to use modules f
     assert.match(cmo, /\*\*Umami Analytics\*\* \(`umami`\)/);
     assert.match(cmo, /Its data is in `cmo\/data\/umami\/` \(yours\)/);
     assert.match(cmo, /series\.csv has one row per week\. \{\{not\.a\.token\}\}/);
-    assert.match(cmo, /The org also has: `spare`/);
+    assert.match(cmo, /The org also has: .*`spare`/);
     assert.match(cmo, /Do not add workflows to a brain or product repo by hand/);
     assert.match(say("cto"), /\(cmo's, read only\)/);
   } finally {

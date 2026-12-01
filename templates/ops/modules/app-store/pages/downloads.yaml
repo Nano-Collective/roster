@@ -1,0 +1,7 @@
+title: App Store
+blocks:
+  - { type: stat, title: Downloads last week, file: weekly.csv, column: downloads }
+  - { type: stat, title: Updates last week, file: weekly.csv, column: updates }
+  - { type: stat, title: Purchases last week, file: weekly.csv, column: purchases }
+  - { type: bar, title: Downloads by week, file: weekly.csv, x: week_start, y: [downloads, redownloads], limit: 16 }
+  - { type: table, title: Week by week, file: weekly.csv, limit: 12 }

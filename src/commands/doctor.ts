@@ -8,6 +8,8 @@ import { api, ghJson, ghReady, graphql } from "../lib/gh.js";
 import { humanLogins, readHumans, staffHumans } from "../lib/humans.js";
 import { localGitHub } from "../lib/localtoken.js";
 import { parseMemory } from "../lib/memory.js";
+import { enabledModules, readModules } from "../lib/modules.js";
+import { CALLER_MARK } from "../lib/modulesplan.js";
 import { gateOn, judgeGate, readGate } from "../lib/reviewgate.js";
 import { budgetOf, type Spend, spend, staffRuns } from "../lib/runs.js";
 import { looksUnwritten } from "../lib/stub.js";
@@ -82,6 +84,7 @@ export async function collect(opts: Flags & { only?: string }): Promise<Report |
   findings.push(...checkPriorities(ws));
   findings.push(...(await checkAgent(ws, org)));
   findings.push(...checkConnectors(org));
+  findings.push(...checkModules(ws, org, composer.parseYaml));
   if (online) findings.push(...(await checkOrgOnline(ws, org)));
   if (online) findings.push(...(await checkReviewGates(ws, org, composer)));
 
@@ -1518,6 +1521,80 @@ export function inheritedSecrets(callerText: string): string[] {
   const agent = input("agent_secret");
   if (agent) out.push(agent);
   return [...new Set(out)];
+}
+
+/**
+ * Modules: every folder well formed, every one org.yaml turns on set up, and no workflow in a
+ * brain repo that roster did not write. A hand-written workflow is work the portal cannot see
+ * and nobody else can reuse, which is what modules are for.
+ */
+function checkModules(
+  ws: ReturnType<typeof findWorkspace>,
+  org: OrgFile,
+  parseYaml: (t: string, f?: string) => Record<string, unknown>,
+): Finding[] {
+  const scope = "workspace";
+  const out: Finding[] = [];
+  let mods: ReturnType<typeof readModules> = [];
+  try {
+    mods = readModules(ws.opsDir, parseYaml);
+  } catch (err) {
+    return [
+      {
+        scope,
+        level: "warn",
+        id: "module",
+        title: `modules/ could not be read: ${(err as Error).message}`,
+      },
+    ];
+  }
+  for (const m of mods) {
+    for (const p of m.problems) {
+      out.push({
+        scope,
+        level: "warn",
+        id: "module",
+        title: `modules/${m.id}: ${p}`,
+        fix: `roster module validate ${m.id}`,
+      });
+    }
+  }
+  const on = enabledModules(org, mods);
+  for (const e of on) {
+    for (const p of e.problems.filter((x) => !x.startsWith(`modules/${e.id}/ has`))) {
+      out.push({
+        scope,
+        level: "warn",
+        id: "module.org",
+        title: `${e.name}: ${p}`,
+        fix: "Its jobs do not run until this is fixed. Set it up again from the Modules screen.",
+      });
+    }
+  }
+  for (const s of org.staff ?? []) {
+    const dir = join(ws.root, s.dir ?? s.handle, ".github", "workflows");
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
+      const text = readFileSync(join(dir, name), "utf8");
+      if (/\.github\/workflows\/session\.yaml@/.test(text) || text.includes(CALLER_MARK)) continue;
+      out.push({
+        scope,
+        level: "warn",
+        id: "module.workflow",
+        title: `${s.dir ?? s.handle}/.github/workflows/${name} was written by hand, so the portal cannot see it`,
+        fix: "Make it a module: see docs/modules.md. Or say in its pull request why it cannot be one.",
+      });
+    }
+  }
+  if (!out.length && (mods.length || on.length)) {
+    out.push({
+      scope,
+      level: "ok",
+      id: "module",
+      title: `${mods.length} module${mods.length === 1 ? "" : "s"}, ${on.length} turned on`,
+    });
+  }
+  return out;
 }
 
 /** What org.yaml says about connectors, without the network: each one usable, and its staff real. */

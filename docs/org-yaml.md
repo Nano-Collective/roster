@@ -67,10 +67,12 @@ repos:
 ### `connectors`
 
 Outside services staff can use in their runs, by name, with who has each. Keys are never here:
-they are GitHub secrets. See [connectors](connectors.md).
+they are GitHub secrets. See [connectors](connectors.md). Connectors are modules now, so roster
+writes them under [`modules:`](#modules); a `connectors:` block is still read, and moves there on
+the next save. The fields are the same either way.
 
 ```yaml
-connectors:
+modules:
   sentry:
     staff: [cto]
   supabase:

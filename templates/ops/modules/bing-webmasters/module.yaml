@@ -1,0 +1,21 @@
+id: bing-webmasters
+name: Bing Webmaster Tools
+summary: Clicks, impressions and queries from Bing search.
+roster: 1
+suggest: [cmo]
+config:
+  - { id: site, label: "Site address, such as https://example.com/", pattern: "^https?://" }
+credentials:
+  - { id: token, label: API key }
+jobs:
+  - { id: weekly, run: pull.mjs, schedule: "20 6 * * 1" }
+data: data/bing-webmasters/
+pages:
+  - { id: search, title: Bing, file: pages/search.yaml }
+setup:
+  - say: In Bing Webmaster Tools, open Settings, then API Access, and generate an API key.
+    link: https://www.bing.com/webmasters/settings/api
+  - { ask: token }
+  - say: Use the site address exactly as Bing has it, with the slash at the end.
+  - { ask: site }
+  - { run: weekly }

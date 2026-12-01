@@ -1,0 +1,8 @@
+title: Analytics
+blocks:
+  - { type: stat, title: Active users last week, file: weekly.csv, column: active_users }
+  - { type: stat, title: Sessions last week, file: weekly.csv, column: sessions }
+  - { type: stat, title: Page views last week, file: weekly.csv, column: views }
+  - { type: line, title: Sessions and users, file: weekly.csv, x: week_start, y: [sessions, active_users] }
+  - { type: table, title: Top pages, file: pages.csv, limit: 25, newest_first: false }
+  - { type: table, title: Sources, file: sources.csv, limit: 25, newest_first: false }

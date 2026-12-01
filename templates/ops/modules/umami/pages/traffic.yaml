@@ -1,0 +1,7 @@
+title: Traffic
+blocks:
+  - { type: stat, title: Visitors last week, file: weekly.csv, column: visitors }
+  - { type: stat, title: Visits last week, file: weekly.csv, column: visits }
+  - { type: stat, title: Views last week, file: weekly.csv, column: views }
+  - { type: line, title: Visits and visitors, file: weekly.csv, x: week_start, y: [visits, visitors] }
+  - { type: table, title: Week by week, file: weekly.csv, limit: 12 }

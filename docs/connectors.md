@@ -26,10 +26,12 @@ roster connector add sentry --staff cto --apply
    `CONNECTOR_SENTRY_TOKEN`. It goes once to the org where that reaches private repos, which is
    every plan but Free, and to each brain repo otherwise. It is encrypted on the way, never
    written to a file, and never shown again.
-3. **`org.yaml` says who has it**, and is committed:
+3. **`org.yaml` says who has it**, under `modules:` (connectors are [modules](modules.md) that
+   only give staff a service; an older `org.yaml` that says `connectors:` still works, and moves
+   on the next save), and is committed:
 
    ```yaml
-   connectors:
+   modules:
      sentry:
        staff: [cto]
      supabase:

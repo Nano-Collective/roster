@@ -17,10 +17,27 @@ breaking them, and roster can check one before it ever runs.
 Some modules ship with roster, and `roster upgrade` keeps them up to date. The rest are the org's
 own, written by its people or its staff, and `roster upgrade` never touches them.
 
-> **Alpha.** Today roster reads and checks modules, and turns them on and off. Running their
-> jobs, showing their pages in the portal and the portal's setup walkthrough are on the way.
+Connectors are modules too: a module that only gives staff a service. They are listed under
+**Services for staff** on the portal's Modules screen, and turned on in the same `modules:` block.
+
+## Modules roster ships
+
+| Module | What it gives the org |
+|---|---|
+| `umami` | Umami Analytics: visits, visitors, pages, referrers and events, week by week. |
+| `google-analytics` | Google Analytics 4: sessions, users, views and events, week by week. |
+| `search-console` | Google Search Console: clicks, impressions, queries and pages. |
+| `bing-webmasters` | Bing Webmaster Tools: clicks, impressions and queries. |
+| `app-store` | App Store Connect: downloads, updates and in-app purchases, day by day. |
+| `x` | X: drafts that go out when a person presses **Post**, and the account's numbers. |
+
+Each has a page in the portal, a job that runs on Monday mornings (or a button), and a setup
+walkthrough that says where to get each key.
 
 ## Using one
+
+Turn one on from the portal's **Modules** screen: pick it, follow its steps, and it runs its first
+job and opens its page. Or from a terminal:
 
 ```bash
 roster module list                              # what there is, and what is on
@@ -122,6 +139,58 @@ pages:
 A composed module never changes the modules it uses. If it needs something they do not provide,
 change that module, in a pull request of its own. `validate` fails on a module it uses that does
 not exist, a job it waits for that does not exist, and modules that end up using themselves.
+
+## Jobs
+
+A job is a plain Node script, run with no install step, in its owner's brain repo, by a workflow
+roster writes there (`<handle>-modules.yaml`) from `org.yaml`. It gets:
+
+| Variable | Holds |
+|---|---|
+| `ROSTER_CONFIG` | Its settings from `org.yaml`, as JSON. |
+| `ROSTER_CREDENTIALS` | Its own keys, as JSON. No other module's, and no GitHub token. |
+| `ROSTER_DATA` | The folder it writes to: its `data` in the owner's brain repo. |
+| `ROSTER_USES` | The data folder of each module it `uses`, as JSON. |
+| `ROSTER_INPUT` | What a button passed it, such as which draft to post. Empty otherwise. |
+| `ROSTER_MODULE`, `ROSTER_JOB`, `ROSTER_ORG` | Which module, job and org this is. |
+
+It exits non-zero when it fails. Anything it writes outside its data folder is undone, and the
+job counts as failed. What it wrote is committed, with a line in `<data>/_runs.json` saying how
+it went, which is what the portal shows. **Run now** on the Modules screen starts any job
+straight away.
+
+## Pages
+
+A page is a `.yaml` list of blocks over the module's data files:
+
+```yaml
+title: Traffic
+blocks:
+  - { type: stat, title: Visitors last week, file: weekly.csv, column: visitors }
+  - { type: line, title: Visits by week, file: weekly.csv, x: week_start, y: [visits, visitors] }
+  - { type: table, title: Week by week, file: weekly.csv, limit: 12 }
+```
+
+| Block | Shows |
+|---|---|
+| `stat` | One number: the last row's `column`, with the change on the row before, or the whole column with `sum: true`. |
+| `line`, `bar` | `y` (a column, or a list of them) against `x`, optionally the last `limit` rows. |
+| `table` | The rows, newest first (`newest_first: false` keeps the file's order), optionally only `columns` and the last `limit`. |
+| `note` | A paragraph of `text`. |
+| `files` | Every file in a `folder` of its data, each with a button that runs the job named by `button` with that file as its input. |
+
+`file` is a CSV or JSON file in the module's data folder, or `<module>:<file>` for one in the data
+of a module it uses. A JSON file's `path` picks the list or value inside it.
+
+A page can instead be a folder with an `index.html`, for anything the blocks cannot draw. It runs
+in a sandbox, with no access to the portal, its session or GitHub, and receives the module's data
+files, and those of the modules it uses, in a message once it loads:
+
+```js
+addEventListener("message", (e) => {
+  const { files } = e.data.roster; // { "weekly.csv": "week_start,visits\n..." }
+});
+```
 
 ## What validate checks
 

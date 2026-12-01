@@ -1,0 +1,8 @@
+title: Search
+blocks:
+  - { type: stat, title: Clicks last week, file: weekly.csv, column: clicks }
+  - { type: stat, title: Impressions last week, file: weekly.csv, column: impressions }
+  - { type: line, title: Clicks by week, file: weekly.csv, x: week_start, y: [clicks] }
+  - { type: line, title: Impressions by week, file: weekly.csv, x: week_start, y: [impressions] }
+  - { type: table, title: Top queries, file: queries.csv, limit: 25, newest_first: false }
+  - { type: table, title: Top pages, file: pages.csv, limit: 25, newest_first: false }

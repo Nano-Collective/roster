@@ -1,0 +1,32 @@
+id: app-store
+name: App Store Connect
+summary: Downloads, updates and subscriptions from the App Store, day by day and week by week.
+roster: 1
+suggest: [cmo]
+config:
+  - { id: vendor_number, label: "Vendor number, top left of Payments and Financial Reports", pattern: "^[0-9]+$" }
+  - { id: app_id, label: "Apple ID of the app, the number in its App Store address", pattern: "^[0-9]+$" }
+  - { id: since, label: "First day to pull (YYYY-MM-DD)", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+credentials:
+  - { id: key_id, label: Key ID }
+  - { id: issuer_id, label: Issuer ID }
+  - { id: private_key, label: "Private key, the .p8 file's contents", multiline: true, pattern: "PRIVATE KEY" }
+jobs:
+  - { id: weekly, run: pull.mjs, schedule: "40 6 * * 1" }
+data: data/app-store/
+pages:
+  - { id: downloads, title: App Store, file: pages/downloads.yaml }
+setup:
+  - say: In App Store Connect, open Users and Access, then Integrations, then Team Keys, and generate a key with the Sales role. Download the .p8 file.
+    link: https://appstoreconnect.apple.com/access/integrations/api
+  - say: The Issuer ID is above the list of keys; the Key ID is in the key's row.
+  - { ask: issuer_id }
+  - { ask: key_id }
+  - say: Open the .p8 file in a text editor and paste all of it, the BEGIN and END lines too.
+  - { ask: private_key }
+  - say: The vendor number is at the top left of Payments and Financial Reports.
+    link: https://appstoreconnect.apple.com/itc/payments_and_financial_reports
+  - { ask: vendor_number }
+  - { ask: app_id }
+  - { ask: since }
+  - { run: weekly }

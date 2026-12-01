@@ -1,0 +1,4 @@
+title: Outbox
+blocks:
+  - { type: files, title: Drafts waiting, folder: outbox/, button: post }
+  - { type: table, title: Posted, file: posted.csv, limit: 10 }

@@ -1,0 +1,6 @@
+title: Posts
+blocks:
+  - { type: stat, title: Impressions, file: posts.csv, column: impressions, sum: true }
+  - { type: stat, title: Link clicks, file: posts.csv, column: link_clicks, sum: true }
+  - { type: stat, title: Posts, file: posts.csv, column: posts, sum: true }
+  - { type: table, title: Last 30 days, file: posts.csv, columns: [created, impressions, likes, reposts, link_clicks, text] }

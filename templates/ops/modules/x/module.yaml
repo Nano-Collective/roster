@@ -1,0 +1,25 @@
+id: x
+name: X
+summary: Post drafts to X when you press Post, and keep the account's numbers week by week.
+roster: 1
+suggest: [cmo]
+credentials:
+  - { id: api_key, label: API key }
+  - { id: api_secret, label: API key secret }
+  - { id: access_token, label: Access token }
+  - { id: access_secret, label: Access token secret }
+jobs:
+  - { id: post, run: post.mjs, button: Post }
+  - { id: stats, run: stats.mjs, schedule: "50 6 * * 1" }
+data: data/x/
+pages:
+  - { id: outbox, title: Outbox, file: pages/outbox.yaml }
+  - { id: posts, title: Posts, file: pages/posts.yaml }
+setup:
+  - say: In the X developer portal, open your app's Keys and tokens. Give the app Read and Write permission first, then generate the keys, so the access token can post.
+    link: https://developer.x.com/en/portal/dashboard
+  - { ask: api_key }
+  - { ask: api_secret }
+  - { ask: access_token }
+  - { ask: access_secret }
+  - { run: stats }

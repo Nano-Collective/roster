@@ -1,0 +1,25 @@
+id: search-console
+name: Google Search Console
+summary: Clicks, impressions, queries and pages from Google search.
+roster: 1
+suggest: [cmo]
+config:
+  - { id: property, label: "Property, such as sc-domain:example.com" }
+  - { id: since, label: "First day to pull (YYYY-MM-DD)", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+credentials:
+  - { id: service_account, label: Service account JSON, multiline: true, pattern: "private_key" }
+jobs:
+  - { id: weekly, run: pull.mjs, schedule: "10 6 * * 1" }
+data: data/search-console/
+pages:
+  - { id: search, title: Search, file: pages/search.yaml }
+setup:
+  - say: In Google Cloud, create a service account, then a JSON key for it. No roles are needed.
+    link: https://console.cloud.google.com/iam-admin/serviceaccounts
+  - say: In Search Console, open Settings, then Users and permissions, and add the service account's email as a Restricted user.
+    link: https://search.google.com/search-console/users
+  - { ask: service_account }
+  - say: Your property is sc-domain:example.com for a domain property, or the full address with a slash at the end for a URL-prefix one.
+  - { ask: property }
+  - { ask: since }
+  - { run: weekly }

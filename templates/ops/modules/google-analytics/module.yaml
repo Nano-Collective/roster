@@ -1,0 +1,25 @@
+id: google-analytics
+name: Google Analytics
+summary: Sessions, users, views and events from Google Analytics 4, week by week.
+roster: 1
+suggest: [cmo]
+config:
+  - { id: property, label: "Property ID, the number under Admin, Property details", pattern: "^[0-9]+$" }
+  - { id: since, label: "First day to pull (YYYY-MM-DD)", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+credentials:
+  - { id: service_account, label: Service account JSON, multiline: true, pattern: "private_key" }
+jobs:
+  - { id: weekly, run: pull.mjs, schedule: "30 6 * * 1" }
+data: data/google-analytics/
+pages:
+  - { id: traffic, title: Analytics, file: pages/traffic.yaml }
+setup:
+  - say: In Google Cloud, turn on the Google Analytics Data API, then create a service account and a JSON key for it.
+    link: https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com
+  - say: In Google Analytics, open Admin, then Property access management, and add the service account's email as a Viewer.
+    link: https://analytics.google.com/analytics/web/
+  - { ask: service_account }
+  - say: The property ID is the number under Admin, then Property details.
+  - { ask: property }
+  - { ask: since }
+  - { run: weekly }
