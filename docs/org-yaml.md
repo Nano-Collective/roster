@@ -88,6 +88,26 @@ connectors:
 
 Anything else is a setting the service needs, such as Supabase's `project_ref`.
 
+### `modules`
+
+The [modules](modules.md) this org has turned on, by id, with whose each is and its settings.
+Keys are never here: they are GitHub secrets.
+
+```yaml
+modules:
+  umami:
+    owner: cmo
+    staff: [cto]
+    site: 1b2c3d
+```
+
+| Field | Required | Means |
+|---|---|---|
+| `owner` | when it keeps data | The staff member whose brain repo holds its data and runs its jobs. |
+| `staff` | no | Handles of the other staff it is given to. |
+
+Anything else is a setting the module asks for under `config:` in its `module.yaml`.
+
 ### `human` and `humans`
 
 Who the staff answer to. One person is a `human` map; more than one is a `humans` list:

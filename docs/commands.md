@@ -191,6 +191,42 @@ roster connector add supabase --set project_ref=abc123 --read-only --apply
 Notion's hosted server signs in with a browser, so it is added from the hosted portal's
 Connectors page.
 
+## `roster module`
+
+Add a capability to the org: a data source, a page in the portal, a job that runs on a schedule,
+an outside service. See [modules](modules.md).
+
+```
+roster module [list]
+roster module new <id> [--name <name>] [--summary <sentence>] [--apply]
+roster module validate [<id>]
+roster module enable <id> [--owner <handle>] [--staff <handles>] [--set <field=value>] [--apply]
+roster module disable <id> [--apply]
+```
+
+```
+--name <name>        what a new module is called (default: from its id)
+--summary <text>     one sentence saying what a new module gives the org
+--owner <handle>     whose brain repo holds its data and runs its jobs
+--staff <handles>    who else it is given to, comma separated
+--set <field=value>  a setting it needs, such as --set site=1b2c3d
+--keep-key           change who has it without asking for its keys again
+--apply              do it
+```
+
+`list` shows every module in `modules/`, which are turned on, whose they are, and what is wrong
+with any. `new` writes a module that is valid but does nothing yet, with the format in comments,
+and does not commit it. `validate` checks every module, or one, and what `org.yaml` says about
+it, and exits non-zero if anything is wrong, so it can gate a pull request. `enable` asks for the
+module's keys at a prompt that does not echo, stores them as GitHub secrets every brain repo can
+read, and commits `org.yaml`. `disable` deletes the keys and takes the module out of `org.yaml`,
+and leaves its data where it is.
+
+```bash
+roster module new weekly-read --name "Weekly read" --apply
+roster module enable umami --owner cmo --set site=1b2c3d --apply
+```
+
 ## `roster run <handle>`
 
 Start one daily run now and follow it to the end.

@@ -10,6 +10,7 @@ import { fixCommand, fixHelp } from "./commands/fix.js";
 import { hireCommand, hireHelp } from "./commands/hire.js";
 import { initCommand, initHelp } from "./commands/init.js";
 import { lintCommand, lintHelp } from "./commands/lint.js";
+import { moduleCommand, moduleHelp } from "./commands/module.js";
 import { portalCommand, portalHelp } from "./commands/portal.js";
 import { promptCommand, promptHelp } from "./commands/prompt.js";
 import { retireCommand, retireHelp } from "./commands/retire.js";
@@ -37,6 +38,7 @@ roster — an agent-run org, powered by GitHub
   roster app <handle>       create their GitHub App and set its secrets
   roster credential         store the agent's credential, once for the org
   roster connector          give staff an outside service: Sentry, Linear, Stripe…
+  roster module             add a capability: a data source, a page, a job, a service
   roster run <handle>       start one daily run now, and follow it to the end
   roster routine <handle>   when they wake beyond the daily round, and what they do
   roster retire <handle>    stop a staff member, keeping their repo and their memory
@@ -63,6 +65,7 @@ const COMMANDS: Record<string, (argv: string[]) => Promise<number>> = {
   app: appCommand,
   credential: credentialCommand,
   connector: connectorCommand,
+  module: moduleCommand,
   run: runCommand,
   routine: routineCommand,
   retire: retireCommand,
@@ -84,6 +87,7 @@ const HELPS: Record<string, string> = {
   app: appHelp,
   credential: credentialHelp,
   connector: connectorHelp,
+  module: moduleHelp,
   run: runHelp,
   routine: routineHelp,
   retire: retireHelp,

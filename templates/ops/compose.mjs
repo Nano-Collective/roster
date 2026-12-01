@@ -151,7 +151,15 @@ function splitTopLevel(s) {
   const parts = [];
   let depth = 0;
   let cur = "";
+  let quote = null;
   for (const c of s) {
+    // A comma inside quotes is text: a module's setup step says "Open it, then Settings".
+    if (quote) {
+      if (c === quote) quote = null;
+      cur += c;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
     if (c === "{" || c === "[") depth++;
     if (c === "}" || c === "]") depth--;
     if (c === "," && depth === 0) {
