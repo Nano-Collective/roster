@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 // Beside this file in a tenant, but read without failing when it is not: an ops repo vendored
 // before connectors existed still composes, with no services in its prompts.
 const { connectorsOf } = await import("./connectors.mjs").catch(() => ({ connectorsOf: () => [] }));
+// The same for modules: an ops repo from before them composes, with no modules in its prompts.
+const modulesLib = await import("./modules.mjs").catch(() => null);
 
 // ---------------------------------------------------------------------------
 // A strict, tiny YAML subset: nested maps, lists of scalars, lists of inline
@@ -399,6 +401,44 @@ export function compose({
   const inflightFile = join(runDir ?? join(brainsDir, ".roster-run"), "inflight.md");
   const inflight = existsSync(inflightFile) ? readFileSync(inflightFile, "utf8").trim() : "";
 
+  // The modules this staff member owns or is given, and what each one's STAFF.md tells them.
+  // STAFF.md is read as a value and never rendered, like a routine: a `{{` in it is text.
+  let mods = [];
+  let mine = [];
+  let moduleServices = [];
+  if (modulesLib) {
+    try {
+      mods = modulesLib.readModules(opsDir, parseYaml, fs);
+      mine = modulesLib.modulesOf(org, mods, staff).filter((e) => !e.problems.length);
+      moduleServices = modulesLib.mcpServices(org, mods);
+    } catch {
+      /* A broken module folder costs the section, never the run. */
+    }
+  }
+  const dirOf = (h) => {
+    const s = (org.staff ?? []).find((x) => x.handle === h);
+    return s ? (s.dir ?? s.handle) : h;
+  };
+  const moduleList = mine
+    .map((e) => {
+      const lines = [`- **${e.name}** (\`${e.id}\`): ${e.module.summary}`];
+      if (e.module.data && e.owner) {
+        const whose = e.owner === staff ? "yours" : `${e.owner}'s, read only`;
+        lines.push(`  Its data is in \`${dirOf(e.owner)}/${e.module.data}\` (${whose}).`);
+      }
+      const note = join(opsDir, "modules", e.id, "STAFF.md");
+      if (existsSync(note)) {
+        const text = readFileSync(note, "utf8").trim().replace(/^#.*\n+/, "");
+        if (text) lines.push(...text.split("\n").map((l) => (l ? `  ${l}` : "")));
+      }
+      return lines.join("\n");
+    })
+    .join("\n");
+  const otherModules = mods
+    .filter((m) => !mine.some((e) => e.id === m.id) && !m.problems.length)
+    .map((m) => `\`${m.id}\``)
+    .join(", ");
+
   const everyone = readHumans(org);
   const humans = everyone.filter((h) => !h.viewOnly);
   const ctx = {
@@ -441,13 +481,16 @@ export function compose({
     humans_viewing: humanSentence(everyone.filter((h) => h.viewOnly)),
     // The services this staff member may use, as a list for the prompt. Empty, and the section
     // gone, when they have none. Whether each one's key is present is only known in the run.
-    connectors: connectorsOf(org, staff)
+    connectors: connectorsOf(org, staff, moduleServices)
       .filter((c) => !c.problem)
       .map((c) => {
         const ro = c.readOnly || self.permissions === "read-only";
         return `- **${c.name}**, as the \`${c.id}\` MCP server${ro ? ", read only" : ""}`;
       })
       .join("\n"),
+    // The modules this staff member has, as a list, and the ids of the rest of the org's.
+    modules: moduleList,
+    modules_other: otherModules,
   };
 
   // "staff:foo.md" resolves inside the staff member's own brain repo, which is how a

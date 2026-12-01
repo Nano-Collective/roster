@@ -78,6 +78,8 @@ writing a plan for {{human.name}} to approve.
 
 {{> org/operating.md}}
 
+{{>? prompts/_modules.md}}
+
 {{>? staff:prompts/work.md}}
 
 ## Then hand off, in order

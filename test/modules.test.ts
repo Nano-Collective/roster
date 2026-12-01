@@ -474,3 +474,50 @@ test("the modules workflow carries every cron its owner's modules fire on, and o
     rmSync(w.root, { recursive: true, force: true });
   }
 });
+
+/* ------------------------------ prompts ------------------------------ */
+
+const { makeTenant } = await import("./helpers/tenant.js");
+
+test("staff are told about their modules, the org's others, and to use modules first", async () => {
+  const root = mkdtempSync(join(tmpdir(), "roster-modprompt-"));
+  try {
+    const ws = await makeTenant(root, {
+      staff: [
+        { handle: "cto", name: "Chief Technology Officer" },
+        { handle: "cmo", name: "Chief Marketing Officer" },
+      ],
+    });
+    for (const [rel, text] of Object.entries({
+      ...umamiFiles,
+      "modules/umami/STAFF.md": "# Umami\n\nseries.csv has one row per week. {{not.a.token}}\n",
+      ...composed("spare", []),
+    })) {
+      mkdirSync(dirname(join(ws.opsDir, rel)), { recursive: true });
+      writeFileSync(join(ws.opsDir, rel), text);
+    }
+    const orgFile = join(ws.opsDir, "org.yaml");
+    writeFileSync(
+      orgFile,
+      setModule(readFileSync(orgFile, "utf8"), {}, "umami", {
+        owner: "cmo",
+        staff: ["cto"],
+        site: "ab12",
+      }),
+    );
+    const { compose } = (await import(`file://${join(ops, "compose.mjs")}`)) as any;
+    // The framework's prompts, the same ones a tenant is given.
+    const say = (staff: string) =>
+      compose({ opsDir: ws.opsDir, brainsDir: root, staff, kind: "daily" }) as string;
+    const cmo = say("cmo");
+    assert.match(cmo, /## Modules/);
+    assert.match(cmo, /\*\*Umami Analytics\*\* \(`umami`\)/);
+    assert.match(cmo, /Its data is in `cmo\/data\/umami\/` \(yours\)/);
+    assert.match(cmo, /series\.csv has one row per week\. \{\{not\.a\.token\}\}/);
+    assert.match(cmo, /The org also has: `spare`/);
+    assert.match(cmo, /Do not add workflows to a brain or product repo by hand/);
+    assert.match(say("cto"), /\(cmo's, read only\)/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

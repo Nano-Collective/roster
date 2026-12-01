@@ -65,6 +65,8 @@ An issue opened this way often carries a pull request somewhere else, and says w
 
 {{> org/operating.md}}
 
+{{>? prompts/_modules.md}}
+
 ## Reply in the thread
 
 ```
