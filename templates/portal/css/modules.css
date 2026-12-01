@@ -1,0 +1,79 @@
+/* Modules: cards for what is on, with pages and jobs; the setup walkthrough; and module pages. */
+
+.modservices{margin-top:30px}
+.modservices > .connhead{font-size:15px;color:var(--ink)}
+.modlist{display:flex;flex-direction:column;gap:10px;max-width:880px}
+.modcard{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:1px solid var(--line);
+      border-radius:var(--r-lg);background:var(--panel);box-shadow:var(--shadow-sm)}
+.modhead{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:14px;align-items:center}
+.modhead .conntext small{font-size:12.5px;color:var(--ink-dim);line-height:1.45}
+.moderrs{margin:0;padding-left:18px;font-size:13px;line-height:1.55}
+.modpages{margin:0;gap:8px;flex-wrap:wrap}
+.modjobs{display:flex;flex-direction:column;border-top:1px solid var(--line);margin:0 -16px;padding:0 16px}
+.modjob{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:10px 0;
+      border-bottom:1px solid var(--line)}
+.modjob:last-child{border-bottom:0}
+.modjob .conntext b{font:600 13px var(--mono)}
+.modjob .conntext small{font-size:12px;color:var(--ink-dim)}
+.modrunout{grid-column:1/-1;font-size:12.5px}
+.modrunout:empty{display:none}
+
+.modsetup{min-width:min(460px,100%)}
+.modsay{font-size:14.5px;line-height:1.6;margin:6px 0 14px}
+.modsetup select{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:var(--r);
+      background:var(--panel);color:var(--ink);margin-bottom:6px;max-width:100%}
+.modafter{margin:6px 0 0;padding-left:18px;font-size:13.5px;line-height:1.7}
+
+.modback{margin-bottom:10px}
+.modpage{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));max-width:1040px}
+.modblock{grid-column:1/-1;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-lg);
+      background:var(--panel);box-shadow:var(--shadow-sm);min-width:0}
+.modpage > .connerr{grid-column:1/-1;margin:0}
+.modbtitle{font:600 13px var(--sans);color:var(--ink-dim);margin:0 0 10px}
+.modstat{grid-column:auto;display:flex;flex-direction:column;gap:6px}
+.modstat small{font-size:12.5px;color:var(--ink-dim)}
+.modstat b{font:600 26px/1.1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.modstat .chip{align-self:flex-start}
+.modnote p{margin:0;font-size:14px;line-height:1.6;white-space:pre-wrap}
+
+.modscroll{overflow-x:auto}
+.modtable{border-collapse:collapse;font-size:13px;width:100%;font-variant-numeric:tabular-nums}
+.modtable th{text-align:left;font-weight:600;color:var(--ink-dim);padding:6px 10px;border-bottom:1px solid var(--line);
+      white-space:nowrap}
+.modtable td{padding:6px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.modtable tr:last-child td{border-bottom:0}
+
+.modchart{width:100%;height:auto;display:block}
+.modchart .grid{stroke:var(--line);stroke-width:1}
+.modchart .axis{fill:var(--ink-dim);font:11px var(--sans)}
+.modchart polyline{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.modchart polyline.s0{stroke:var(--accent)}  .modchart rect.s0{fill:var(--accent)}
+.modchart polyline.s1{stroke:var(--violet)}  .modchart rect.s1{fill:var(--violet)}
+.modchart polyline.s2{stroke:var(--green)}   .modchart rect.s2{fill:var(--green)}
+.modchart polyline.s3{stroke:var(--amber)}   .modchart rect.s3{fill:var(--amber)}
+.modlegend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--ink-dim)}
+.modlegend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;
+      vertical-align:-1px;background:var(--accent)}
+.modlegend .s1::before{background:var(--violet)}
+.modlegend .s2::before{background:var(--green)}
+.modlegend .s3::before{background:var(--amber)}
+
+.modfiles{display:flex;flex-direction:column;gap:10px}
+.modfile{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r)}
+.modfile b{font:600 13px var(--mono)}
+.modfile pre{margin:0;font:12.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.modfile .connacts{align-items:center;gap:10px}
+
+.modframe{grid-column:1/-1;width:100%;min-height:70vh;border:1px solid var(--line);border-radius:var(--r-lg);
+      background:var(--panel)}
+
+@media (max-width:640px){
+  .modhead{grid-template-columns:32px minmax(0,1fr)}
+  .modhead > .chip{grid-column:2;justify-self:start}
+  .modjob{grid-template-columns:minmax(0,1fr) auto}
+  .modjob > .connacts{grid-column:1/-1}
+  .modpage{grid-template-columns:1fr 1fr}
+}
+
+.modarea{width:100%;font:12.5px/1.5 var(--mono);padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);
+      background:var(--panel);color:var(--ink);resize:vertical}

@@ -16,6 +16,8 @@ export interface ModuleField {
   id: string;
   label: string;
   pattern: string;
+  /** A paste of several lines, such as a service account's JSON. */
+  multiline: boolean;
 }
 
 export interface Module {

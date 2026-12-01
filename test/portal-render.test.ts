@@ -692,6 +692,7 @@ const ALIAS: Record<string, string> = {
   promptKind: "promptKind",
   promptOpen: "promptOpen",
   orgOpen: "orgOpen",
+  moduleOpen: "moduleOpen",
   sync: "sync",
   loadedAt: "loadedAt",
 };

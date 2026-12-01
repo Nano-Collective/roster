@@ -16,8 +16,11 @@ import { S } from "../state.js";
 /* The last answer, so a repaint after Save does not flash an empty screen. */
 let last = null;
 
-export function viewConnectors(m) {
-  m.append(el("h1", { textContent: "Connectors" }));
+/**
+ * The services staff can use, drawn into `m`. The Modules screen holds it now: a connector is a
+ * module that only gives staff a service.
+ */
+export function connectorsSection(m) {
   const notice = signInNotice();
   if (notice) m.append(notice);
   const body = el("div");
@@ -49,7 +52,7 @@ function draw(body, d) {
   if (d.connectors.length) {
     const list = el("div", { className: "connlist" });
     for (const c of d.connectors) list.append(row(c, d));
-    body.append(el("h2", { className: "connhead", textContent: "Connected" }), list);
+    body.append(list);
   }
 
   const grid = el("div", { className: "conngrid" });

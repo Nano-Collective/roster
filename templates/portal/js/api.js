@@ -48,6 +48,12 @@ export const getDocs = () => json("/api/docs");
 
 /** Connectors: the catalogue, what this org has, and whether each one's key is stored. */
 export const getConnectors = () => json("/api/connectors");
+
+/** Modules: every one in the ops repo, which are on, whose, and how their jobs last went. */
+export const getModules = () => json("/api/modules");
+/** One module's page: its blocks and the data files they read, or a custom page and its files. */
+export const getModulePage = (mod, page) =>
+  json("/api/modules/page?m=" + encodeURIComponent(mod) + "&p=" + encodeURIComponent(page));
 export const getInbox = (force) => json("/api/inbox" + (force ? "?refresh=1" : ""));
 export const getSync = () => json("/api/sync").catch(() => null);
 

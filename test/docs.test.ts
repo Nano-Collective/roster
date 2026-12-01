@@ -308,6 +308,8 @@ test("portal.md names every screen the router can show", () => {
     prs: "pending work",
     // The router's inbox is called Trackers on the page, since Home took the inbox's job.
     inbox: "trackers",
+    // Connectors became modules; the old screen id still lands on the Modules screen.
+    connectors: "modules",
   };
   const page = read("portal.md").toLowerCase();
   const missing = screens

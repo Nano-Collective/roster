@@ -31,6 +31,9 @@ import {
 } from "../lib/humans.js";
 import { fetchInbox, fetchThread } from "../lib/inbox.js";
 import { liveFor } from "../lib/live.js";
+import { lastRuns, readPage } from "../lib/modulepages.js";
+import { builtinIds, enabledModules, readModules, setModule } from "../lib/modules.js";
+import { callerChanges } from "../lib/modulesplan.js";
 import { markRead, unreadFor } from "../lib/notifications.js";
 import { parsePaste } from "../lib/paste.js";
 import { inside, posix } from "../lib/paths.js";
@@ -41,7 +44,7 @@ import { describeCron, ROUTINE_ID, routineId } from "../lib/routines.js";
 import { dailyWorkflow, dispatch, findDispatched, runState } from "../lib/runonce.js";
 import { budgetOf, spend, staffRuns } from "../lib/runs.js";
 import { unfinished } from "../lib/setup.js";
-import { existsSync, mount, readFileSync, statSync } from "../lib/vfs.js";
+import { existsSync, mount, readdirSync, readFileSync, statSync } from "../lib/vfs.js";
 import { readOrg, type Workspace } from "../lib/workspace.js";
 import { buildPasteBrief, orgSpec, workspaceRoots } from "./brief.js";
 import {
@@ -722,6 +725,205 @@ const ROUTES: Record<string, Route> = {
       }),
     );
     return json({ ...saved, warnings });
+  },
+
+  /* Modules: every one in the ops repo, which are on, whose, their keys and their last runs. */
+  "/api/modules": async (c) => {
+    const { portal, actor } = c;
+    const { org } = await ready(c);
+    const mods = modulesIn(portal);
+    const on = enabledModules(org, mods);
+    const brains = (org.staff ?? []).map((s: any) => `${portal.org}/${s.dir ?? s.handle}`);
+    const stored = await secretsOn(actor.gh, brains);
+    const readable = [...stored.values()].filter((v): v is Set<string> => v !== null);
+    const builtin = builtinIds();
+    const read = reader(portal);
+    return json({
+      modules: mods.map((m) => {
+        const e = on.find((x) => x.id === m.id);
+        const names = m.credentials.map((k) => k.secret);
+        const keys = !names.length
+          ? null
+          : !readable.length
+            ? "unknown"
+            : readable.every((set) => names.every((n) => set.has(n)))
+              ? "stored"
+              : "missing";
+        return {
+          ...m,
+          builtin: builtin.has(m.id),
+          on: Boolean(e),
+          owner: e?.owner ?? null,
+          staff: e?.staff ?? [],
+          settings: e?.settings ?? {},
+          orgProblems: (e?.problems ?? []).filter((p) => !p.startsWith(`modules/${m.id}/ has`)),
+          keys,
+          runs: e ? lastRuns(org, e, read) : [],
+        };
+      }),
+      missing: on.filter((e) => !e.module).map((e) => ({ id: e.id, problems: e.problems })),
+      staff: (org.staff ?? []).map((s: any) => ({
+        handle: String(s.handle),
+        name: String(s.name ?? s.handle),
+      })),
+      canWrite: !isViewOnly(org, actor.id),
+    });
+  },
+
+  /* Turn a module on, or change it: its keys to GitHub secrets, org.yaml, then the workflow in
+     each brain that runs its jobs. */
+  "/api/modules/save": async (c) => {
+    const { portal, actor } = c;
+    if (!actor.canWrite) return refuse();
+    const { org } = await ready(c, { force: true });
+    const p = (await body(c.req)) as {
+      id?: string;
+      owner?: string;
+      staff?: string[];
+      settings?: Record<string, string>;
+      values?: Record<string, string>;
+    };
+    const id = String(p.id ?? "");
+    const mods = modulesIn(portal);
+    const mod = mods.find((m) => m.id === id);
+    if (!mod) return json({ error: `there is no module ${id}` }, 400);
+    if (mod.problems.length) return json({ error: `${mod.name}: ${mod.problems[0]}` }, 400);
+    const existing = org.modules?.[id] as Record<string, unknown> | undefined;
+    const entry: Record<string, unknown> = {
+      owner: String(p.owner ?? "").trim() || undefined,
+      staff: (p.staff ?? []).map(String),
+    };
+    for (const f of mod.config) entry[f.id] = String(p.settings?.[f.id] ?? "").trim() || undefined;
+    const next = { ...org, modules: { ...(org.modules ?? {}), [id]: { ...existing, ...entry } } };
+    for (const f of mod.config) if (entry[f.id] === undefined) delete next.modules[id][f.id];
+    const after = enabledModules(next, mods).find((e) => e.id === id)!;
+    if (after.problems.length) return json({ error: after.problems[0] }, 400);
+
+    const values = Object.fromEntries(
+      Object.entries(p.values ?? {}).map(([k, v]) => [k, String(v ?? "").trim()]),
+    );
+    for (const k of mod.credentials) {
+      const v = values[k.id];
+      if (!v) {
+        if (!existing) return json({ error: `${k.label} is empty` }, 400);
+        continue;
+      }
+      if (k.pattern && !new RegExp(k.pattern).test(v)) {
+        return json(
+          { error: `That does not look like a ${mod.name} ${k.label.toLowerCase()}` },
+          400,
+        );
+      }
+    }
+    const brains = (org.staff ?? []).map((s: any) => `${portal.org}/${s.dir ?? s.handle}`);
+    const stored = [];
+    for (const k of mod.credentials) {
+      if (!values[k.id]) continue;
+      stored.push({
+        name: k.secret,
+        ...(await storeSecret(actor.gh, portal.org, k.secret, values[k.id]!, brains)),
+      });
+    }
+
+    const before = opsText(portal, "org.yaml");
+    const text = setModule(before, org, id, entry);
+    const wrong = validateOrgYaml(text, parseYaml);
+    if (wrong) return json({ error: wrong }, 400);
+    const committed = await commitFile(
+      portal,
+      actor.gh,
+      portal.opsName,
+      "org.yaml",
+      text,
+      existing ? `portal: change ${mod.name}` : `portal: turn on ${mod.name}`,
+      before,
+    );
+    const callers = await writeCallers(c, parseYaml(text, "org.yaml"), mods);
+    return json({ ok: true, stored, committed, callers });
+  },
+
+  /* Turn a module off: its keys, its entry in org.yaml, and its jobs. Its data stays. */
+  "/api/modules/remove": async (c) => {
+    const { portal, actor } = c;
+    if (!actor.canWrite) return refuse();
+    const { org } = await ready(c, { force: true });
+    const id = String(((await body(c.req)) as { id?: string }).id ?? "");
+    const mods = modulesIn(portal);
+    const on = enabledModules(org, mods);
+    const e = on.find((x) => x.id === id);
+    if (!e) return json({ error: `${id} is not turned on` }, 400);
+    const users = on.filter((x) => x.module?.uses.includes(id));
+    if (users.length) {
+      return json(
+        { error: `${users.map((u) => u.name).join(", ")} uses ${e.name}. Turn that off first.` },
+        400,
+      );
+    }
+    const brains = (org.staff ?? []).map((s: any) => `${portal.org}/${s.dir ?? s.handle}`);
+    for (const s of e.secrets) await deleteSecret(actor.gh, portal.org, s.name, brains);
+    const before = opsText(portal, "org.yaml");
+    const text = setModule(before, org, id, null);
+    const committed = await commitFile(
+      portal,
+      actor.gh,
+      portal.opsName,
+      "org.yaml",
+      text,
+      `portal: turn off ${e.name}`,
+      before,
+    );
+    const callers = await writeCallers(c, parseYaml(text, "org.yaml"), mods);
+    return json({ ok: true, committed, callers });
+  },
+
+  /* Run one job now, in its owner's brain: Run now, or a module's button with what it passes. */
+  "/api/modules/run": async (c) => {
+    const { portal, actor } = c;
+    if (!actor.canWrite) return refuse();
+    const { org } = await ready(c);
+    const p = (await body(c.req)) as { id?: string; job?: string; input?: string };
+    const e = enabledModules(org, modulesIn(portal)).find((x) => x.id === p.id);
+    if (!e?.module) return json({ error: `${p.id} is not turned on` }, 400);
+    if (e.problems.length) return json({ error: e.problems[0] }, 400);
+    const job = e.module.jobs.find((j) => j.id === p.job);
+    if (!job) return json({ error: `${e.name} has no job ${p.job}` }, 400);
+    if (!e.owner) return json({ error: `${e.name} has no owner to run it` }, 400);
+    const brain = await brainOf(c, e.owner);
+    const workflow = `${e.owner}-modules.yaml`;
+    const since = Date.now();
+    const started = await dispatch(actor.gh, brain, workflow, {
+      module: e.id,
+      job: job.id,
+      input: String(p.input ?? "").slice(0, 1000),
+    });
+    if (!started.ok) return json({ error: `could not start ${workflow}: ${started.error}` }, 400);
+    const run = await findDispatched(actor.gh, brain, workflow, since);
+    return json({
+      ok: true,
+      url: run?.url ?? `https://github.com/${brain}/actions/workflows/${workflow}`,
+    });
+  },
+
+  /* One module page: its blocks and the data they read, or a custom page and its files. */
+  "/api/modules/page": async (c) => {
+    const { portal, url } = c;
+    const { org } = await ready(c);
+    const read = reader(portal);
+    const out = readPage(
+      org,
+      modulesIn(portal),
+      portal.opsName,
+      url.searchParams.get("m") ?? "",
+      url.searchParams.get("p") ?? "",
+      read,
+      (dir, path) => {
+        const full = join(portal.ws.root, dir, path);
+        if (!existsSync(full)) return [];
+        return readdirSync(full).filter((n) => !statSync(join(full, n)).isDirectory());
+      },
+      parseYaml,
+    );
+    return "error" in out ? json(out, 400) : json(out);
   },
 
   /* Connectors: what is offered, what this org has, and whether each one's keys are stored. */
@@ -1424,6 +1626,58 @@ function knownRepos(portal: Portal) {
 }
 
 /** A staff member's brain repo, from their own manifest, never from the request. */
+/** The modules in the ops repo, read through the snapshot the portal holds. */
+function modulesIn(portal: Portal) {
+  return readModules(portal.ws.opsDir, parseYaml, {
+    existsSync,
+    readFileSync,
+    readdirSync,
+    statSync,
+  });
+}
+
+/** A file in one of the org's repos, by its folder in the workspace, or undefined. */
+function reader(portal: Portal) {
+  return (dir: string, path: string) => {
+    const full = join(portal.ws.root, dir, path);
+    return existsSync(full) && !statSync(full).isDirectory()
+      ? readFileSync(full, "utf8")
+      : undefined;
+  };
+}
+
+function opsText(portal: Portal, path: string): string {
+  return portal.snapshots.get(`${portal.org}/${portal.opsName}`)?.files.get(path)?.text ?? "";
+}
+
+/**
+ * Write each brain's modules workflow to match org.yaml as it now is. A brain this person cannot
+ * write to is reported, not fatal: org.yaml is already saved, and `roster upgrade` catches it up.
+ */
+async function writeCallers(c: Ctx, org: any, mods: ReturnType<typeof modulesIn>) {
+  const { portal, actor } = c;
+  const read = reader(portal);
+  const staff = (org.staff ?? []).flatMap((s: any) => {
+    const dir = String(s.dir ?? s.handle);
+    const manifest = read(dir, "staff.yaml");
+    if (manifest === undefined) return [];
+    const spec = specFromManifest(parseYaml(manifest, "staff.yaml") as any, dir);
+    return [{ handle: String(s.handle), dir, secretPrefix: spec.secretPrefix }];
+  });
+  const changes = callerChanges(org, mods, staff, `${portal.org}/${portal.opsName}`, read);
+  const out: Array<{ path: string; ok: boolean; note?: string }> = [];
+  for (const ch of changes) {
+    try {
+      await commitFiles(actor.gh, `${portal.org}/${ch.dir}`, [ch], "portal: the modules workflow");
+      await portal.snapshots.refresh(actor.gh, `${portal.org}/${ch.dir}`, { force: true });
+      out.push({ path: `${ch.dir}/${ch.path}`, ok: true });
+    } catch (err) {
+      out.push({ path: `${ch.dir}/${ch.path}`, ok: false, note: (err as Error).message });
+    }
+  }
+  return out;
+}
+
 async function brainOf(c: Ctx, handle: string): Promise<string> {
   const { org } = await ready(c);
   const entry = (org.staff ?? []).find((x: any) => x.handle === handle);

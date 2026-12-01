@@ -81,8 +81,8 @@ setup:
 | `summary` | yes | One sentence saying what it gives the org. |
 | `roster` | yes | The contract it was written against. Today that is `1`. |
 | `suggest` | no | Who usually gets it. The first one is its usual owner. |
-| `config` | no | Settings the org fills in, kept in `org.yaml`. Each has an `id`, a `label`, and optionally `required: false` and a `pattern` a value must match. |
-| `credentials` | no | Keys, kept as GitHub secrets. Each has an `id`, a `label` and optionally a `pattern`. |
+| `config` | no | Settings the org fills in, kept in `org.yaml`. Each has an `id`, a `label`, and optionally `required: false`, a `pattern` a value must match, and `multiline: true` for a paste of several lines. |
+| `credentials` | no | Keys, kept as GitHub secrets. Each has an `id`, a `label`, and optionally a `pattern` and `multiline: true`, for a key that is a file, like a service account's JSON. |
 | `uses` | no | Other modules this one builds on. See [Composing](#composing). |
 | `jobs` | no | Work with no agent in it. Each has an `id`, the script it `run`s, and exactly one of `schedule` (a five-field cron in numbers, UTC), `button` (the label of a button in the portal) or `after` (`<module>.<job>`). |
 | `data` | no | Where its jobs write, under `data/` in the owner's brain repo. Defaults to `data/<id>/` for a module with jobs. |

@@ -521,3 +521,15 @@ test("staff are told about their modules, the org's others, and to use modules f
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a setting or key can be spelled with _, the way services name them", () => {
+  const [u] = opsWith({
+    ...umamiFiles,
+    "modules/umami/module.yaml": UMAMI.replace("{ id: token,", "{ id: api_key,").replace(
+      "{ ask: token }",
+      "{ ask: api_key }",
+    ),
+  });
+  assert.deepEqual(u.problems, []);
+  assert.equal(u.credentials[0].secret, "MODULE_UMAMI_API_KEY");
+});

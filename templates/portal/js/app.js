@@ -19,7 +19,7 @@ import { onRender } from "./router.js";
 import { ORG_WIDE, S, VIEWS, applyHash, humanLabel, readHash, writeHash } from "./state.js";
 import { viewBrain } from "./views/brain.js";
 import { viewChanged } from "./views/changed.js";
-import { viewConnectors } from "./views/connectors.js";
+import { viewModules } from "./views/modules.js";
 import { viewRoutines } from "./views/routines.js";
 import { viewDocs } from "./views/docs.js";
 import { viewGraph } from "./views/graph.js";
@@ -42,7 +42,9 @@ const SCREEN = {
   runs: viewRuns,
   org: viewOrg,
   staff: viewStaff,
-  connectors: viewConnectors,
+  modules: viewModules,
+  // The old name, for links and the sign-in that comes back to it.
+  connectors: viewModules,
   routines: viewRoutines,
   docs: viewDocs,
   brain: viewBrain,
@@ -71,7 +73,7 @@ const NAV = [
   ["#runsnav", "runs"],
   ["#staffnav", "staff"],
   ["#routinesnav", "routines"],
-  ["#connectorsnav", "connectors"],
+  ["#modulesnav", "modules"],
   ["#orgnav", "org"],
   ["#docsnav", "docs"],
 ];
@@ -117,7 +119,7 @@ export async function boot() {
     /* Every one of these reads a tenant, so during setup they answer 409 and the sidebar is a
        row of four dead ends beside an empty Staff heading. There is one thing to do on this
        screen; the navigation comes back with the org. */
-    for (const el of document.querySelectorAll("#sidesearch, #homenav, #inboxnav, #runsnav, #orgnav, #staffnav, #routinesnav, #connectorsnav, #docsnav, #refreshall, .sect, #stafflist")) {
+    for (const el of document.querySelectorAll("#sidesearch, #homenav, #inboxnav, #runsnav, #orgnav, #staffnav, #routinesnav, #modulesnav, #docsnav, #refreshall, .sect, #stafflist")) {
       el.hidden = true;
     }
     for (const slot of document.querySelectorAll("[data-icon]")) {

@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { setModule } from "../src/lib/modules.js";
+import { type Actor, createPortal, handlePortal } from "../src/portal/handler.js";
+import { memoryKV } from "../src/portal/kv.js";
+import { serveRepos } from "./helpers/githubrepos.js";
+import { makeTenant } from "./helpers/tenant.js";
+
+/**
+ * The Modules screen's server, read from "GitHub" the way a hosted portal reads it: what is on,
+ * what a page is sent, and what turning one on writes.
+ */
+
+const MODULE = `id: traffic
+name: Traffic
+summary: Visits by week.
+roster: 1
+suggest: [cmo]
+config:
+  - { id: site, label: Website ID }
+jobs:
+  - { id: weekly, run: pull.mjs, schedule: "0 6 * * 1" }
+pages:
+  - { id: overview, title: Overview, file: pages/overview.yaml }
+  - { id: custom, title: Custom, file: pages/custom/index.html }
+`;
+
+const PAGE = `title: Traffic, week by week
+blocks:
+  - { type: stat, title: Visits, file: series.csv, column: visits }
+  - { type: line, file: series.csv, x: week, y: [visits] }
+  - { type: table, file: missing.csv }
+  - { type: pie, file: series.csv }
+  - { type: table, file: "../../cto/STATE.md" }
+`;
+
+let n = 0;
+async function setup(opts: { on?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "roster-modportal-"));
+  const ws = await makeTenant(root, {
+    org: "acme",
+    staff: [
+      { handle: "cto", name: "Chief Technology Officer" },
+      { handle: "cmo", name: "Chief Marketing Officer" },
+    ],
+  });
+  const write = (rel: string, text: string) => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  };
+  write("roster-ops/modules/traffic/module.yaml", MODULE);
+  write("roster-ops/modules/traffic/README.md", "# Traffic\n");
+  write("roster-ops/modules/traffic/pull.mjs", "");
+  write("roster-ops/modules/traffic/pages/overview.yaml", PAGE);
+  write("roster-ops/modules/traffic/pages/custom/index.html", "<p>mine</p>");
+  write("cmo/data/traffic/series.csv", "week,visits\n2026-11-02,10\n2026-11-09,15\n");
+  write(
+    "cmo/data/traffic/_runs.json",
+    JSON.stringify([{ job: "weekly", at: "2026-11-30T06:00:00Z", ok: true, trigger: "schedule" }]),
+  );
+  if (opts.on) {
+    const file = join(ws.opsDir, "org.yaml");
+    writeFileSync(
+      file,
+      setModule(readFileSync(file, "utf8"), {}, "traffic", { owner: "cmo", site: "abc" }),
+    );
+  }
+  const gh = serveRepos("acme", root, ["roster-ops", "cto", "cmo"]);
+  const portal = createPortal({
+    org: "acme",
+    opsName: "roster-ops",
+    kv: memoryKV(),
+    root: `/@roster-modtest/${++n}`,
+  });
+  const as = (canWrite: boolean): Actor => ({ gh, id: "someone", canWrite });
+  const get = async (path: string) =>
+    (await handlePortal(new Request(`http://portal${path}`), portal, as(false)))!.json() as any;
+  const post = async (path: string, body: unknown, canWrite = true) => {
+    const res = (await handlePortal(
+      new Request(`http://portal${path}`, {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "x-roster": "1" },
+      }),
+      portal,
+      as(canWrite),
+    ))!;
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  return { root, ws, gh, get, post };
+}
+
+test("the Modules screen lists what is on, whose it is, and how its job last went", async () => {
+  const t = await setup({ on: true });
+  const d = await t.get("/api/modules");
+  const m = d.modules.find((x: any) => x.id === "traffic");
+  assert.equal(m.on, true);
+  assert.equal(m.owner, "cmo");
+  assert.deepEqual(m.settings, { site: "abc" });
+  assert.deepEqual(m.problems, []);
+  assert.equal(m.runs[0].job, "weekly");
+  assert.equal(m.builtin, false);
+});
+
+test("a page is sent with the files its blocks read, and no file outside its data", async () => {
+  const t = await setup({ on: true });
+  const p = await t.get("/api/modules/page?m=traffic&p=overview");
+  assert.equal(p.title, "Traffic, week by week");
+  assert.deepEqual(Object.keys(p.files), ["series.csv"]);
+  assert.match(p.files["series.csv"], /2026-11-09,15/);
+  const problems = p.problems.join(" | ");
+  assert.match(problems, /missing\.csv is not there yet/);
+  assert.match(problems, /block 4 should have a type/);
+  assert.match(problems, /STATE\.md is not a file this page can read/);
+  assert.ok(!JSON.stringify(p).includes("Chief Technology"), "nothing from another repo");
+
+  const custom = await t.get("/api/modules/page?m=traffic&p=custom");
+  assert.equal(custom.kind, "html");
+  assert.equal(custom.html, "<p>mine</p>");
+  assert.deepEqual(Object.keys(custom.files).sort(), ["_runs.json", "series.csv"]);
+});
+
+test("a page of a module that is off is not served", async () => {
+  const t = await setup();
+  const p = await t.get("/api/modules/page?m=traffic&p=overview");
+  assert.match(p.error, /not turned on/);
+});
+
+test("turning one on writes org.yaml, and says when its workflow could not be written", async () => {
+  const t = await setup();
+  const refused = await t.post("/api/modules/save", { id: "traffic", owner: "cmo" }, false);
+  assert.equal(refused.status, 403);
+  const empty = await t.post("/api/modules/save", { id: "traffic", owner: "cmo" });
+  assert.match(empty.body.error, /needs site/);
+
+  const r = await t.post("/api/modules/save", {
+    id: "traffic",
+    owner: "cmo",
+    staff: ["cto"],
+    settings: { site: "abc" },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const org = readFileSync(join(t.ws.opsDir, "org.yaml"), "utf8");
+  assert.match(org, /modules:\n {2}traffic:\n {4}owner: cmo\n {4}staff: \[cto\]\n {4}site: abc/);
+  // The fake GitHub has no Git Data API, so the workflow commit fails, and that is reported
+  // rather than undoing the save.
+  assert.equal(r.body.callers.length, 1);
+  assert.equal(r.body.callers[0].path, "cmo/.github/workflows/cmo-modules.yaml");
+  assert.equal(r.body.callers[0].ok, false);
+});

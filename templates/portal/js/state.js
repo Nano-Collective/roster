@@ -30,6 +30,7 @@ export const ORG_WIDE = new Set([
   "runs",
   "org",
   "staff",
+  "modules",
   "connectors",
   "routines",
   "docs",
@@ -74,6 +75,8 @@ export const S = {
   changedFilter: "",
 
   openDoc: null,
+  /** The module page open on the Modules screen, as `<module>/<page>`. */
+  moduleOpen: null,
   /** The docs search box. Its own field: the Docs screen keeps it while you read a page. */
   docQuery: "",
 
@@ -166,6 +169,7 @@ export function writeHash(push) {
   if (S.view === "brain" && S.openFile) params.set("f", S.openFile);
   if (S.view === "docs" && S.openDoc) params.set("p", S.openDoc);
   if (S.view === "org" && S.orgOpen) params.set("f", S.orgOpen);
+  if (S.view === "modules" && S.moduleOpen) params.set("f", S.moduleOpen);
   if (S.view === "prompt") {
     if (S.promptKind !== "daily") params.set("k", S.promptKind);
     if (S.promptOpen) params.set("f", S.promptOpen);
@@ -206,6 +210,7 @@ export function applyHash() {
 
   if (S.view === "docs") S.openDoc = h.p;
   if (S.view === "org") S.orgOpen = h.f;
+  if (S.view === "modules") S.moduleOpen = h.f;
 
   if (S.view === "prompt") {
     S.promptKind = h.k || "daily";

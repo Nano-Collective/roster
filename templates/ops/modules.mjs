@@ -64,6 +64,8 @@ export const CONTRACT = 1;
 
 export const MODULE_ID = /^[a-z][a-z0-9-]{0,30}$/;
 const PART_ID = /^[a-z][a-z0-9-]{0,30}$/;
+/* A setting or key may use _ as well: `api_key` is how services spell them. */
+const FIELD_ID = /^[a-z][a-z0-9_-]{0,30}$/;
 
 /** Keys under a module in org.yaml that are roster's, so a module cannot name a setting one. */
 const RESERVED = new Set(["owner", "staff"]);
@@ -157,7 +159,7 @@ export function describeModule(folder, raw, has = () => true) {
       return null;
     }
     const id = str(f.id);
-    if (!PART_ID.test(id)) p(`${kind} ${i + 1} needs an id: lower case letters, digits and -`);
+    if (!FIELD_ID.test(id)) p(`${kind} ${i + 1} needs an id: lower case letters, digits, - and _`);
     else if (RESERVED.has(id)) p(`${kind} ${id} is a name roster keeps for itself`);
     else if (fields.has(id)) p(`${id} is named twice across config and credentials`);
     fields.add(id);
@@ -168,7 +170,7 @@ export function describeModule(folder, raw, has = () => true) {
         p(`${kind} ${id}'s pattern is not a regular expression`);
       }
     }
-    return { id, label: str(f.label) || id, pattern: f.pattern ? String(f.pattern) : "" };
+    return { id, label: str(f.label) || id, pattern: f.pattern ? String(f.pattern) : "", multiline: f.multiline === true };
   };
   m.config = list(raw.config)
     .map((f, i) => {
