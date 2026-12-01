@@ -11,6 +11,7 @@ const API = (config.api || "https://api.umami.is/v1").replace(/\/+$/, "");
 const SITE = config.site;
 const SINCE = config.since;
 const EVENTS = String(config.events || "").split(",").map((s) => s.trim()).filter(Boolean);
+const COUNTRIES = String(config.countries || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
 if (!token || !SITE || !SINCE) throw new Error("umami needs its API key, the Website ID and the first day");
 
 const day = (d) => d.toISOString().slice(0, 10);
@@ -47,6 +48,9 @@ for (const w of weeks.filter((x) => !existsSync(file(x)))) {
   const metrics = (type) => get("/metrics", { ...range, type, limit: 500 });
   const out = { source: "Umami API", range: w, pulled: day(new Date()), stats: await get("/stats", range) };
   for (const type of ["path", "referrer", "country", "event"]) out[type] = await metrics(type);
+  // Events within each country asked for. Asked as events filtered by country, one call each.
+  out.eventsByCountry = {};
+  for (const c of COUNTRIES) out.eventsByCountry[c] = await get("/metrics", { ...range, type: "event", limit: 500, country: c });
   writeFileSync(file(w), `${JSON.stringify(out, null, 2)}\n`);
   pulled++;
 }
@@ -60,9 +64,19 @@ const rows = readdirSync(dir)
     const w = JSON.parse(readFileSync(join(dir, f), "utf8"));
     const s = w.stats ?? {};
     const events = Object.fromEntries((w.event ?? []).map((e) => [e.x, e.y]));
-    return [w.range.start, w.range.end, v(s.pageviews), v(s.visits), v(s.visitors), v(s.bounces), ...EVENTS.map((e) => events[e] ?? 0)];
+    const country = Object.fromEntries((w.country ?? []).map((e) => [e.x, e.y]));
+    const byCountry = COUNTRIES.flatMap((c) => {
+      const ev = Object.fromEntries((w.eventsByCountry?.[c] ?? []).map((e) => [e.x, e.y]));
+      return [country[c] ?? 0, ...EVENTS.map((e) => ev[e] ?? 0)];
+    });
+    return [w.range.start, w.range.end, v(s.pageviews), v(s.visits), v(s.visitors), v(s.bounces), ...EVENTS.map((e) => events[e] ?? 0), ...byCountry];
   });
-const header = ["week_start", "week_end", "views", "visits", "visitors", "bounces", ...EVENTS];
+const col = (e) => e.replace(/[^A-Za-z0-9]+/g, "_");
+const header = [
+  "week_start", "week_end", "views", "visits", "visitors", "bounces",
+  ...EVENTS.map(col),
+  ...COUNTRIES.flatMap((c) => [`${c.toLowerCase()}_visitors`, ...EVENTS.map((e) => `${c.toLowerCase()}_${col(e)}`)]),
+];
 writeFileSync(join(DATA, "weekly.csv"), `${[header, ...rows].map((r) => r.join(",")).join("\n")}\n`);
 
 if (weeks.length) {

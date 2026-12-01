@@ -1,6 +1,6 @@
 id: app-store
 name: App Store Connect
-summary: Downloads, updates and subscriptions from the App Store, day by day and week by week.
+summary: Downloads, store page views, sessions and purchases from the App Store, week by week.
 roster: 1
 suggest: [cmo]
 config:
@@ -13,11 +13,12 @@ credentials:
   - { id: private_key, label: "Private key, the .p8 file's contents", multiline: true, pattern: "PRIVATE KEY" }
 jobs:
   - { id: weekly, run: pull.mjs, schedule: "40 6 * * 1" }
+  - { id: analytics, run: analytics.mjs, after: app-store.weekly }
 data: data/app-store/
 pages:
   - { id: downloads, title: App Store, file: pages/downloads.yaml }
 setup:
-  - say: In App Store Connect, open Users and Access, then Integrations, then Team Keys, and generate a key with the Sales role. Download the .p8 file.
+  - say: In App Store Connect, open Users and Access, then Integrations, then Team Keys, and generate a key with the Admin role, which can turn on Apple's analytics reports the first time; the Sales role is enough after that. Download the .p8 file.
     link: https://appstoreconnect.apple.com/access/integrations/api
   - say: The Issuer ID is above the list of keys; the Key ID is in the key's row.
   - { ask: issuer_id }

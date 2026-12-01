@@ -1,7 +1,8 @@
 title: App Store
 blocks:
-  - { type: stat, title: Downloads last week, file: weekly.csv, column: downloads }
-  - { type: stat, title: Updates last week, file: weekly.csv, column: updates }
-  - { type: stat, title: Purchases last week, file: weekly.csv, column: purchases }
-  - { type: bar, title: Downloads by week, file: weekly.csv, x: week_start, y: [downloads, redownloads], limit: 16 }
-  - { type: table, title: Week by week, file: weekly.csv, limit: 12 }
+  - { type: stat, title: First downloads last week, file: analytics-weekly.csv, column: first_downloads }
+  - { type: stat, title: Store page views last week, file: analytics-weekly.csv, column: page_views }
+  - { type: stat, title: Sessions last week, file: analytics-weekly.csv, column: sessions }
+  - { type: bar, title: Downloads by week, file: analytics-weekly.csv, x: week_start, y: [first_downloads, redownloads], limit: 16 }
+  - { type: line, title: Store page impressions and views, file: analytics-weekly.csv, x: week_start, y: [impressions, page_views] }
+  - { type: table, title: Sales summary by week, file: weekly.csv, limit: 12 }

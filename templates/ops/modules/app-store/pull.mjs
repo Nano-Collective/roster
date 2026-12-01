@@ -58,13 +58,13 @@ for (let d = new Date(`${config.since}T00:00:00Z`); day(d) <= last; d = new Date
   pulled++;
 }
 
-// Product type identifiers, from Apple's reporting guide.
-const KIND = {
-  1: "downloads", "1F": "downloads", "1T": "downloads",
-  3: "redownloads", "3F": "redownloads",
-  7: "updates", "7F": "updates", "7T": "updates",
-  IA1: "purchases", IA9: "purchases", IAY: "purchases", IAC: "purchases", FI1: "purchases",
-};
+// Product type identifiers, from Apple's reporting guide: a first download, a download again on a
+// new or wiped device, an update, and in-app purchases.
+const KIND = {};
+for (const t of ["1", "1F", "1T", "1E", "1EP", "1EU"]) KIND[t] = "downloads";
+for (const t of ["3", "3F", "3T"]) KIND[t] = "redownloads";
+for (const t of ["7", "7F", "7T"]) KIND[t] = "updates";
+for (const t of ["IA1", "IA9", "IAY", "IAC", "FI1"]) KIND[t] = "purchases";
 const cols = ["downloads", "redownloads", "updates", "purchases", "proceeds"];
 const daily = readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => {
   const { date, rows } = JSON.parse(readFileSync(join(dir, f), "utf8"));

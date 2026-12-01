@@ -7,6 +7,7 @@ config:
   - { id: site, label: Website ID, pattern: "^[0-9a-f-]{36}$" }
   - { id: since, label: "First day to pull (YYYY-MM-DD)", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
   - { id: events, label: "Events to give a column (comma separated)", required: false }
+  - { id: countries, label: "Countries to break events down for, as codes (comma separated)", required: false }
   - { id: api, label: API address, required: false }
 credentials:
   - { id: token, label: API key }
@@ -24,4 +25,6 @@ setup:
   - { ask: since }
   - say: Optionally, name the events you want a column for in the weekly table, such as signup, checkout. Every event is kept either way.
   - { ask: events }
+  - say: Optionally, name countries to keep a breakdown of events for, by their two-letter codes, such as CN, US. The weekly table gets visitors and events for each.
+  - { ask: countries }
   - { run: weekly }

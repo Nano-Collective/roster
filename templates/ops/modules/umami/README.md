@@ -10,5 +10,5 @@ rewritten, so a missed Monday or a late key fills itself in on the next run.
   right total for visitors.
 
 Settings: the Website ID, the first day to pull, optionally the events to give a column in
-`weekly.csv`, and the API address for a self-hosted Umami (`https://<host>/api`). Works with
+`weekly.csv` and the countries to break them down for (`cn_visitors`, `cn_<event>`), and the API address for a self-hosted Umami (`https://<host>/api`). Works with
 Umami Cloud's API key; a self-hosted Umami needs an API key too.
