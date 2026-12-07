@@ -23,7 +23,11 @@ export const readings = [
   { day: 98, date: "25 Oct", week: 118, total: 895, note: "Slow play and daily rewards ship" },
   { day: 105, date: "1 Nov", week: 164, total: 1059, note: "The best week yet" },
   { day: 112, date: "8 Nov", week: 114, total: 1173, note: "The Pip Rating and its leaderboard go live" },
+  { day: 119, date: "15 Nov", week: 142, total: 1315, note: "" },
+  { day: 126, date: "22 Nov", week: 105, total: 1420, note: "Friends, profiles and the lifetime membership" },
+  { day: 133, date: "29 Nov", week: 123, total: 1543, note: "Game history and open tables" },
+  { day: 140, date: "6 Dec", week: 106, total: 1649, note: "" },
 ] as const;
 
 /** Since launch, from Umami's own lifetime read (data/series/totals.json). */
-export const lifetime = { views: 37551, visitors: 3615, profiles: 1173, firstHands: 2776 };
+export const lifetime = { views: 58389, visitors: 5219, profiles: 1649, firstHands: 4001 };
