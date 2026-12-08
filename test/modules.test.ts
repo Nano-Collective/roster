@@ -566,3 +566,29 @@ test("an alerting job opens an issue when it fails, adds to it while it fails, a
     "only an issue with its exact title is its own",
   );
 });
+
+test("a failed job's row says what it said last, with its keys cut out", async () => {
+  // @ts-expect-error: the framework's own module, plain JS.
+  const { errorLine } = await import("../templates/ops/modules.mjs");
+  const out = [
+    "file:///x/pull.mjs:12",
+    "  if (!res.ok) throw new Error(message);",
+    "                     ^",
+    "",
+    "Error: 401 from https://ssl.bing.com/api?apikey=sekrit-value-123 Unauthorized",
+    "    at file:///x/pull.mjs:12:22",
+    "",
+    "Node.js v24.1.0",
+  ].join("\n");
+  assert.equal(
+    errorLine(out, JSON.stringify({ token: "sekrit-value-123" })),
+    "Error: 401 from https://ssl.bing.com/api?apikey=[key] Unauthorized",
+  );
+  const pem = "-----BEGIN KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END KEY-----";
+  assert.equal(
+    errorLine("bad line MIIEvQIBADANBgkqhkiG9w0BAQEF here", JSON.stringify({ k: pem })),
+    "bad line [key] here",
+  );
+  assert.equal(errorLine("", "{}"), "");
+  assert.equal(errorLine("x".repeat(400), "{}").length, 300);
+});

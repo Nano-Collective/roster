@@ -15,7 +15,8 @@ import { type Actor, handlePortal, type Portal } from "./handler.js";
  * there is nothing to stream. Each tool is a route the portal page already uses, called with
  * the person's own GitHub token, so what Claude can see and do is exactly what they can on
  * Home, minus hiring and changing the org, which stay deliberate. Merging is here, but only on
- * the person's word: the tool asks for what they said.
+ * the person's word: the tool asks for what they said. A module can be made, but only as a pull
+ * request for the person to read and merge, and turned on only in the portal.
  */
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -236,6 +237,59 @@ export const TOOLS: Tool[] = [
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
   {
+    name: "list_modules",
+    title: "List modules",
+    description:
+      "Every module in the org: what each does, whether it is on, whose it is, whether its keys " +
+      "are stored, and how its jobs last went. Read this before making a module, to reuse one.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "read_module",
+    title: "Read a module's file",
+    description:
+      "A file of a module in the ops repo: module.yaml by default, or README.md, STAFF.md, a " +
+      "job's script or a page. The built-in ones are good examples to copy from.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "the module's id, such as umami" },
+        file: { type: "string", default: "module.yaml" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "create_module",
+    title: "Create or change a module",
+    description:
+      "Propose a module, or a change to one, as a pull request on the ops repo. Send every file " +
+      "of its folder: module.yaml (id, name, summary, roster: 1, config, credentials, jobs, " +
+      "data, pages, setup), README.md, STAFF.md, and the scripts its jobs run. A job runs with " +
+      "ROSTER_CONFIG, ROSTER_CREDENTIALS, ROSTER_INPUT, ROSTER_USES and ROSTER_DATA, and writes " +
+      "only under ROSTER_DATA. It is checked first, and a problem comes back to fix. Nothing " +
+      "runs until the person merges it and turns it on in the portal, which asks for any keys. " +
+      "Never put a key in a file.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "lower case letters, digits and -, such as plausible" },
+        files: {
+          type: "object",
+          description: "each file by its path inside the module's folder, to its full text",
+          additionalProperties: { type: "string" },
+        },
+        why: { type: "string", description: "what it is for, for the pull request" },
+      },
+      required: ["id", "files"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: "wait",
     title: "Wait for a reply or a run",
     description:
@@ -446,6 +500,45 @@ export async function callTool(
     return `Merged ${args.repo}#${args.number}${r.mergedBy ? ` (${r.mergedBy})` : ""}.`;
   }
 
+  if (tool === "list_modules") {
+    const d = await route<{ modules: ModuleRow[] }>(portal, actor, "/api/modules");
+    return modulesText(d.modules ?? []);
+  }
+
+  if (tool === "read_module") {
+    const id = String(args.id ?? "");
+    const file = String(args.file ?? "module.yaml");
+    if (!/^[a-z][a-z0-9-]*$/.test(id) || file.split("/").some((x) => !x || x === "..")) {
+      throw new Error("id is a module's id, and file a path inside its folder");
+    }
+    const q = new URLSearchParams({ path: `${portal.opsName}/modules/${id}/${file}` });
+    let text: unknown;
+    try {
+      text = await route<unknown>(portal, actor, `/api/file?${q}`);
+    } catch {
+      throw new Error(`modules/${id}/${file} is not there`);
+    }
+    return typeof text === "string" ? text : JSON.stringify(text, null, 2);
+  }
+
+  if (tool === "create_module") {
+    const r = await route<{ url: string; existed: boolean }>(
+      portal,
+      actor,
+      "/api/modules/propose",
+      {
+        id: String(args.id ?? ""),
+        files: args.files,
+        why: args.why ? String(args.why) : undefined,
+      },
+    );
+    return (
+      `${r.existed ? "Proposed the change" : "Proposed the module"}: ${r.url}. ` +
+      "It is checked. Ask the person to read and merge it" +
+      (r.existed ? "." : ", then turn it on from the Modules page of the portal.")
+    );
+  }
+
   if (tool === "wait") return waitFor(args, org, portal, actor);
 
   const s = staffOf(org, args.staff);
@@ -645,6 +738,34 @@ async function waitFor(
       ? `${s.name} has not started. `
       : "";
   return `Nothing yet after ${minutes} minutes. ${still}Wait again, or come back to it later.`;
+}
+
+interface ModuleRow {
+  id: string;
+  name: string;
+  summary: string;
+  on: boolean;
+  owner: string | null;
+  keys: string | null;
+  builtin: boolean;
+  problems: string[];
+  runs: Array<{ job: string; at: string; ok: boolean; note?: string }>;
+}
+
+function modulesText(mods: ModuleRow[]): string {
+  if (!mods.length) return "No modules yet.";
+  return mods
+    .map((m) => {
+      const state = m.on ? `on, owned by ${m.owner ?? "nobody"}` : "off";
+      const keys = m.keys ? `, keys ${m.keys}` : "";
+      const last = m.runs[0];
+      const run = last
+        ? `, last ${last.job} ${last.ok ? "ok" : "failed"} ${last.at.slice(0, 10)}`
+        : "";
+      const bad = m.problems.length ? `\n  problems: ${m.problems.join("; ")}` : "";
+      return `- ${m.id} (${m.name}${m.builtin ? ", built in" : ""}): ${m.summary} [${state}${keys}${run}]${bad}`;
+    })
+    .join("\n");
 }
 
 function clamp(v: unknown, fallback: number, max: number): number {

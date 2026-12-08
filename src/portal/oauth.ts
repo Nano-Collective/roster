@@ -2,6 +2,7 @@ import {
   type AuthConfig,
   base64url,
   CALLBACK,
+  CONNECTOR_SCOPE,
   cookie,
   esc,
   openJson,
@@ -212,9 +213,13 @@ async function authorize(url: URL, auth: AuthConfig): Promise<Response> {
     state: q.get("state") ?? "",
     exp: Date.now() + 600_000,
   };
-  return startSignIn(url, auth, MCP_STATE, [
-    setCookie(PENDING_COOKIE, await sealJson(pending, auth.sessionKey), 600),
-  ]);
+  return startSignIn(
+    url,
+    auth,
+    MCP_STATE,
+    [setCookie(PENDING_COOKIE, await sealJson(pending, auth.sessionKey), 600)],
+    CONNECTOR_SCOPE,
+  );
 }
 
 async function pendingOf(req: Request, auth: AuthConfig): Promise<Pending | null> {
@@ -323,6 +328,13 @@ async function token(req: Request, auth: AuthConfig): Promise<Response> {
     }
     if (field("client_id") && field("client_id") !== refresh.client) {
       return oauthError("invalid_grant", "the refresh token was issued to another client");
+    }
+    // A GitHub token can be revoked under it: by the person, or by GitHub when too many were
+    // made. Refreshing would then hand out an access token every request refuses, and the
+    // connector would go round asking again. invalid_grant sends it to sign in afresh at once.
+    const verdict = await auth.allowed(refresh.login, refresh.token);
+    if (verdict === false || verdict === "no") {
+      return oauthError("invalid_grant", "GitHub no longer accepts this sign-in. Connect again");
     }
     who = { token: refresh.token, login: refresh.login };
     client = refresh.client ?? "";

@@ -119,19 +119,31 @@ export interface AuthConfig {
  * refuses when the App's URL differs at all. `prefix` marks the state so the callback can tell
  * the two apart, and `extra` are cookies the callback needs, set alongside the state.
  */
+/**
+ * What a portal sign-in asks GitHub for. `workflow` because a routine's time lives in the daily
+ * caller, under .github/workflows/, and GitHub refuses any change there from a token without it.
+ */
+export const PORTAL_SCOPE = "repo notifications workflow";
+/**
+ * The same, plus `read:user`, for a sign-in made for Claude or another MCP client. GitHub keeps
+ * at most ten tokens per person, app and set of scopes, and revokes the oldest when an eleventh
+ * is made. A different set puts connectors' tokens in a count of their own, so signing in to the
+ * portal on another device never revokes the token a connector is using.
+ */
+export const CONNECTOR_SCOPE = `${PORTAL_SCOPE} read:user`;
+
 export function startSignIn(
   url: URL,
   cfg: AuthConfig,
   prefix = "",
   extra: string[] = [],
+  scope = PORTAL_SCOPE,
 ): Response {
   const state = prefix + base64url(crypto.getRandomValues(new Uint8Array(16)));
   const to = new URL("https://github.com/login/oauth/authorize");
   to.searchParams.set("client_id", cfg.clientId);
   to.searchParams.set("redirect_uri", `${url.origin}${CALLBACK}`);
-  // `workflow` because a routine's time lives in the daily caller, under .github/workflows/,
-  // and GitHub refuses any change there from a token without it.
-  to.searchParams.set("scope", "repo notifications workflow");
+  to.searchParams.set("scope", scope);
   to.searchParams.set("state", state);
   to.searchParams.set("allow_signup", "false");
   const headers = new Headers({ location: to.toString() });

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { setModule } from "../src/lib/modules.js";
 import { type Actor, createPortal, handlePortal } from "../src/portal/handler.js";
 import { memoryKV } from "../src/portal/kv.js";
+import { callTool } from "../src/portal/mcp.js";
 import { serveRepos } from "./helpers/githubrepos.js";
 import { makeTenant } from "./helpers/tenant.js";
 
@@ -90,7 +91,7 @@ async function setup(opts: { on?: boolean } = {}) {
     ))!;
     return { status: res.status, body: (await res.json()) as any };
   };
-  return { root, ws, gh, get, post };
+  return { root, ws, gh, get, post, portal, as };
 }
 
 test("the Modules screen lists what is on, whose it is, and how its job last went", async () => {
@@ -163,4 +164,64 @@ test("Run now on a module turned on by hand tries to write its missing workflow"
   assert.match(r.body.error, /could not start cmo-modules\.yaml/);
   const off = await t.post("/api/modules/run", { id: "nope", job: "weekly" });
   assert.match(off.body.error, /nope is not turned on/);
+});
+
+test("a module is proposed as a pull request only once it checks out", async () => {
+  const t = await setup();
+  const files = {
+    "module.yaml": `id: plausible
+name: Plausible
+summary: Visits by week from Plausible.
+roster: 1
+credentials:
+  - { id: token, label: API key }
+jobs:
+  - { id: weekly, run: pull.mjs, schedule: "0 6 * * 1" }
+`,
+    "README.md": "# Plausible\n",
+    "pull.mjs": "console.log('hi')\n",
+  };
+  const refused = await t.post("/api/modules/propose", { id: "plausible", files }, false);
+  assert.equal(refused.status, 403);
+
+  const missing = { ...files, "module.yaml": files["module.yaml"].replace("pull.mjs", "gone.mjs") };
+  const bad = await t.post("/api/modules/propose", { id: "plausible", files: missing });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /plausible has problems:[\s\S]*gone\.mjs/);
+
+  for (const path of ["../org.yaml", "/etc/x", "a//b", "pages/./x"]) {
+    const r = await t.post("/api/modules/propose", {
+      id: "plausible",
+      files: { ...files, [path]: "x" },
+    });
+    assert.match(r.body.error, /not a path inside/, path);
+  }
+  const noYaml = await t.post("/api/modules/propose", {
+    id: "plausible",
+    files: { "README.md": "x" },
+  });
+  assert.match(noYaml.body.error, /needs module\.yaml/);
+  const badId = await t.post("/api/modules/propose", { id: "Bad_Id", files });
+  assert.match(badId.body.error, /not a usable id/);
+
+  // Valid: it reaches GitHub, which in this fake has no Git Data API, so the write is what fails.
+  const ok = await t.post("/api/modules/propose", { id: "plausible", files });
+  assert.match(ok.body.error, /failed/);
+  assert.doesNotMatch(ok.body.error, /problems/);
+});
+
+test("connected agents list, read and propose modules over MCP", async () => {
+  const t = await setup({ on: true });
+  const actor = t.as(true);
+  const list = await callTool("list_modules", {}, t.portal, actor);
+  assert.match(list, /- traffic \(Traffic\): Visits by week\. \[on, owned by cmo/);
+  const yaml = await callTool("read_module", { id: "traffic" }, t.portal, actor);
+  assert.match(yaml, /^id: traffic/);
+  await assert.rejects(
+    callTool("read_module", { id: "traffic", file: "../../org.yaml" }, t.portal, actor),
+  );
+  await assert.rejects(
+    callTool("create_module", { id: "x2", files: { "module.yaml": "id: x2\n" } }, t.portal, actor),
+    /x2 has problems/,
+  );
 });

@@ -96,6 +96,8 @@ async function connect(login = "ada", allow = true) {
   const gh = new URL(toGitHub!.headers.get("location")!);
   assert.equal(gh.host, "github.com");
   assert.equal(gh.searchParams.get("redirect_uri"), `${ORIGIN}/auth/callback`);
+  // Not the portal's own set of scopes, so a portal sign-in never revokes a connector's token.
+  assert.equal(gh.searchParams.get("scope"), "repo notifications workflow read:user");
   let jar = cookies(toGitHub!);
 
   const restore = stubGitHub(login);
@@ -179,6 +181,21 @@ test("signed in with GitHub and allowed, the connector gets a token that opens /
   });
   assert.equal(refreshed?.status, 200);
   assert.ok(((await refreshed!.json()) as any).access_token);
+
+  // GitHub revoked the token under it: refreshing says so, rather than handing out an access
+  // token every request would refuse, so the connector signs in again straight away.
+  const revoked = { ...auth, allowed: async () => "no" as const };
+  const req = new Request(`${ORIGIN}/oauth/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: tokens.refresh_token,
+      client_id,
+    }),
+  });
+  const dead = await handleOAuth(req, new URL(req.url), revoked, "Acme");
+  assert.equal(dead?.status, 400);
+  assert.equal(((await dead!.json()) as any).error, "invalid_grant");
 });
 
 test("Cancel sends the connector away with nothing", async () => {

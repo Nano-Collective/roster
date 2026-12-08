@@ -32,7 +32,7 @@ import {
 import { fetchInbox, fetchThread } from "../lib/inbox.js";
 import { liveFor } from "../lib/live.js";
 import { lastRuns, readPage } from "../lib/modulepages.js";
-import { builtinIds, enabledModules, readModules, setModule } from "../lib/modules.js";
+import { builtinIds, enabledModules, MODULE_ID, readModules, setModule } from "../lib/modules.js";
 import { callerChanges } from "../lib/modulesplan.js";
 import { markRead, unreadFor } from "../lib/notifications.js";
 import { parsePaste } from "../lib/paste.js";
@@ -916,6 +916,47 @@ const ROUTES: Record<string, Route> = {
       ok: true,
       url: run?.url ?? `https://github.com/${brain}/actions/workflows/${workflow}`,
     });
+  },
+
+  /* A new module, or a change to one, proposed as a pull request on the ops repo: what a staff
+     member or a connected agent makes. It is checked first, as `roster module validate` would,
+     and nothing runs until somebody merges it and turns it on. */
+  "/api/modules/propose": async (c) => {
+    const { portal, actor } = c;
+    if (!actor.canWrite) return refuse();
+    await ready(c, { force: true });
+    const p = (await body(c.req)) as { id?: string; files?: Record<string, unknown>; why?: string };
+    const id = String(p.id ?? "");
+    const files = proposedFiles(id, p.files);
+    const mods = readModules(portal.ws.opsDir, parseYaml, overlay(portal.ws.opsDir, id, files));
+    const mod = mods.find((m) => m.id === id);
+    if (!mod) throw new HttpError(400, "module.yaml did not read as a module");
+    if (mod.problems.length) {
+      throw new HttpError(400, `${id} has problems:\n- ${mod.problems.join("\n- ")}`);
+    }
+    const existed = modulesIn(portal).some((m) => m.id === id);
+    const why = String(p.why ?? "").trim();
+    const pr = await proposeFiles(
+      actor.gh,
+      `${portal.org}/${portal.opsName}`,
+      `module/${id}-${Date.now().toString(36)}`,
+      Object.entries(files).map(([rel, text]) => ({ path: `modules/${id}/${rel}`, text })),
+      `${existed ? "Module: change" : "Module: add"} ${mod.name}`,
+      [
+        why || `${existed ? "A change to" : "A new module,"} ${mod.name}: ${mod.summary}`,
+        "",
+        `Files: ${Object.keys(files)
+          .map((f) => `\`${f}\``)
+          .join(", ")}.`,
+        `Jobs: ${mod.jobs.map((j) => j.id).join(", ") || "none"}. Keys it asks for: ${mod.credentials.map((k) => k.id).join(", ") || "none"}.`,
+        "",
+        "Checked as `roster module validate` would. Its jobs run code with the keys it is given, so read it before merging.",
+        existed
+          ? ""
+          : "Once merged, turn it on from the Modules page of the portal, which asks for any keys.",
+      ].join("\n"),
+    );
+    return json({ ok: true, url: pr.url, number: pr.number, existed });
   },
 
   /* One module page: its blocks and the data they read, or a custom page and its files. */
@@ -1808,6 +1849,117 @@ async function commitFiles(
     sha: commit.data!.sha.slice(0, 7),
     files: changes.length,
   };
+}
+
+/** Most a proposed module may hold: files, and all of them together. */
+const MODULE_FILES = 60;
+const MODULE_BYTES = 512 * 1024;
+
+/** A proposed module's files, by their path inside its folder, checked for shape and size. */
+function proposedFiles(id: string, given: unknown): Record<string, string> {
+  if (!MODULE_ID.test(id)) {
+    throw new HttpError(
+      400,
+      `"${id}" is not a usable id: lower case letters, digits and -, starting with a letter`,
+    );
+  }
+  if (!given || typeof given !== "object") throw new HttpError(400, "files is empty");
+  const out: Record<string, string> = {};
+  let size = 0;
+  for (const [rel, text] of Object.entries(given as Record<string, unknown>)) {
+    if (!rel || rel.includes("\\") || rel.split("/").some((x) => !x || x === ".." || x === ".")) {
+      throw new HttpError(400, `${rel} is not a path inside the module's folder`);
+    }
+    if (typeof text !== "string") throw new HttpError(400, `${rel} should be text`);
+    size += text.length;
+    out[rel] = text;
+  }
+  if (!out["module.yaml"]) throw new HttpError(400, "files needs module.yaml");
+  if (Object.keys(out).length > MODULE_FILES)
+    throw new HttpError(400, `at most ${MODULE_FILES} files`);
+  if (size > MODULE_BYTES)
+    throw new HttpError(400, "the files are too big together: keep data out of the module");
+  return out;
+}
+
+/** The ops folder as it would be with one module's folder replaced by these files. */
+function overlay(opsDir: string, id: string, files: Record<string, string>) {
+  const root = join(opsDir, "modules", id);
+  const rel = (p: string) => relative(root, resolve(p)).split("\\").join("/");
+  const mine = (p: string) => resolve(p) === root || resolve(p).startsWith(`${root}/`);
+  const dirs = new Set([""]);
+  for (const f of Object.keys(files)) {
+    const parts = f.split("/");
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join("/"));
+  }
+  return {
+    existsSync: (p: string) =>
+      mine(p)
+        ? rel(p) in files || dirs.has(rel(p))
+        : resolve(p) === join(opsDir, "modules") || existsSync(p),
+    readFileSync: (p: string, enc?: BufferEncoding) => {
+      if (!mine(p)) return readFileSync(p, enc ?? "utf8");
+      const text = files[rel(p)];
+      if (text === undefined) throw new Error(`${p} is not there`);
+      return text;
+    },
+    readdirSync: (p: string) => {
+      const base = existsSync(p) ? (readdirSync(p) as string[]) : [];
+      return resolve(p) === join(opsDir, "modules") && !base.includes(id) ? [...base, id] : base;
+    },
+    statSync: (p: string) => (mine(p) ? { isDirectory: () => dirs.has(rel(p)) } : statSync(p)),
+  };
+}
+
+/**
+ * Files committed to a new branch off the default one, then a pull request for it, as the
+ * person. Used for what somebody should read before it lands, such as a module's code.
+ */
+async function proposeFiles(
+  gh: GitHub,
+  repo: string,
+  branch: string,
+  changes: Array<{ path: string; text: string }>,
+  title: string,
+  text: string,
+): Promise<{ url: string; number: number }> {
+  const fail = (what: string, error?: string): never => {
+    throw new HttpError(400, `${what} failed: ${error}`);
+  };
+  const info = await gh.request<{ default_branch: string }>("GET", `repos/${repo}`);
+  if (!info.ok) fail("reading the repo", info.error);
+  const base = info.data!.default_branch;
+  const ref = await gh.request<{ object: { sha: string } }>(
+    "GET",
+    `repos/${repo}/git/ref/heads/${encodePath(base)}`,
+  );
+  if (!ref.ok) fail("reading the branch", ref.error);
+  const parent = ref.data!.object.sha;
+  const head = await gh.request<{ tree: { sha: string } }>(
+    "GET",
+    `repos/${repo}/git/commits/${parent}`,
+  );
+  if (!head.ok) fail("reading the commit", head.error);
+  const tree = await gh.request<{ sha: string }>("POST", `repos/${repo}/git/trees`, {
+    body: {
+      base_tree: head.data!.tree.sha,
+      tree: changes.map((c) => ({ path: c.path, mode: "100644", type: "blob", content: c.text })),
+    },
+  });
+  if (!tree.ok) fail("writing the files", tree.error);
+  const commit = await gh.request<{ sha: string }>("POST", `repos/${repo}/git/commits`, {
+    body: { message: title, tree: tree.data!.sha, parents: [parent] },
+  });
+  if (!commit.ok) fail("making the commit", commit.error);
+  const made = await gh.request("POST", `repos/${repo}/git/refs`, {
+    body: { ref: `refs/heads/${branch}`, sha: commit.data!.sha },
+  });
+  if (!made.ok) fail("making the branch", made.error);
+  const pr = await gh.request<{ html_url: string; number: number }>("POST", `repos/${repo}/pulls`, {
+    body: { title, head: branch, base, body: text },
+  });
+  if (!pr.ok) fail("opening the pull request", pr.error);
+  return { url: pr.data!.html_url, number: pr.data!.number };
 }
 
 /**

@@ -652,6 +652,29 @@ export async function runJobs({ org, mods, opsDir, brainDir, owner, schedule, mo
 /* The runner                                                                                 */
 /* ------------------------------------------------------------------------------------------ */
 
+/**
+ * What a failed job said last, for its row in _runs.json: Node's `Error: ...` line if there is
+ * one, or else its last line. The file is committed, so every key the job was given is cut out
+ * of it first, whatever the job printed.
+ */
+export function errorLine(output, credentials) {
+  const lines = String(output ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("at ") && !/^Node\.js v\d/.test(l) && l !== "^");
+  let line = [...lines].reverse().find((l) => /^[A-Za-z]*Error\b.*:/.test(l)) ?? lines.at(-1) ?? "";
+  let keys = [];
+  try {
+    keys = Object.values(JSON.parse(credentials || "{}")).map(String);
+  } catch {}
+  for (const k of keys) {
+    for (const v of [k, k.trim(), ...k.split("\n").map((x) => x.trim())]) {
+      if (v.length >= 8) line = line.split(v).join("[key]");
+    }
+  }
+  return line.length > 300 ? `${line.slice(0, 299)}…` : line;
+}
+
 async function main(argv) {
   const at = (flag) => {
     const i = argv.indexOf(flag);
@@ -687,7 +710,9 @@ async function main(argv) {
       const timer = setTimeout(() => child.kill("SIGTERM"), 20 * 60 * 1000);
       child.on("exit", (code, signal) => {
         clearTimeout(timer);
-        const note = signal ? `stopped (${signal})` : `exited with ${code}`;
+        const why = signal ? `stopped (${signal})` : `exited with ${code}`;
+        const said = errorLine(output, env.ROSTER_CREDENTIALS);
+        const note = said ? `${why}: ${said}` : why;
         done(code === 0 ? { ok: true, output } : { ok: false, note, output });
       });
       child.on("error", (err) => {
