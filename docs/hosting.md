@@ -75,9 +75,12 @@ CMO to draft this week's post". The tools:
 | `approve` | An approving review, as you |
 | `merge` | Merges a pull request, only when you have told it to |
 | `wait` | Waits up to ten minutes for a staff member's reply on a thread, or for their run to finish |
+| `list_modules` | Every module: what it does, whether it is on, whose it is, its keys and last runs |
+| `read_module` | A file of a module, `module.yaml` by default |
+| `create_module` | Proposes a new module, or a change to one, as a pull request on the ops repo, checked first. You merge it and turn it on in the portal |
 
-The Connectors screen has the line to paste for Claude Code, Codex and Claude, under **Connect
-your own agent**. From Claude Code:
+The Modules screen has the line to paste for Claude Code, Codex and Claude, under **Services for
+staff**, then **Connect your own agent**. From Claude Code:
 
 ```bash
 claude mcp add --transport http roster-acme https://roster.acme.com/mcp

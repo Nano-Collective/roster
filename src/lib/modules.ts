@@ -39,6 +39,8 @@ export interface Module {
     alert: string;
   }>;
   data: string | null;
+  /** A service its staff can call in their runs: a URL or a command, with headers or env. */
+  mcp: { url: string; command: string; headers: string[]; env: string[] } | null;
   pages: Array<{ id: string; title: string; file: string }>;
   setup: Array<{ say: string; link: string; ask: string; run: string }>;
   problems: string[];

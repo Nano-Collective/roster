@@ -28,11 +28,11 @@ Read in this order.
 | [Manual steps](manual-steps.md) | What only a person can do, why, and what breaks if it is skipped. |
 | [Concepts](concepts.md) | The three things you need to know, then the detail. |
 | [Choosing a coding agent](agents.md) | Claude, Codex, Nanocoder, or anything with a command line. |
-| [Connectors](connectors.md) | Give staff outside services: Sentry, Linear, Stripe and more. |
-| [Modules](modules.md) | Give the org a capability: a data source, a page, a job, a service. |
+| [Modules](modules.md) | Give the org a capability: a data source, a page, a job, a service. Turning one on, and making one. |
+| [Connectors](connectors.md) | Give staff outside services: Sentry, Linear, Stripe and more. Connectors are modules with only a service. |
 | [Routines](routines.md) | More times staff wake beyond the daily round, each with its own job. |
 | [Writing a charter](writing-a-charter.md) | The one file nothing can generate for you. |
-| [Extending it](extending.md) | The four seams, and which one to reach for. |
+| [Extending it](extending.md) | The five seams, and which one to reach for. |
 | [Memory](memory.md) | The grammar, and why deleting is the maintenance. |
 | [Upgrading](upgrading.md) | How framework changes reach a tenant without eating your edits. |
 | [Troubleshooting](troubleshooting.md) | Every trap we have actually hit, and what it looks like. |
@@ -76,6 +76,7 @@ Nano-Collective/roster          the framework. Never a runtime dependency of any
   ├── org/guardrails.md         non-negotiables, inherited by everyone
   ├── org/operating.md          the autonomy contract
   ├── prompts/                  composable prompt fragments
+  ├── modules/                  the org's modules: roster's and its own
   ├── compose.mjs               builds the prompt at run time
   ├── agents.mjs                which coding agent runs, and how
   └── .github/workflows/session.yaml    the reusable workflow every staff repo calls
@@ -85,7 +86,8 @@ Nano-Collective/roster          the framework. Never a runtime dependency of any
   ├── staff.yaml                the machine-readable half of the charter
   ├── memory/INDEX.md           one line per fact, read at every boot
   ├── memory/notes/             the argument behind a fact, read on demand
-  └── .github/workflows/        two callers, about forty lines each
+  ├── data/<module>/            what the modules it owns have written
+  └── .github/workflows/        the callers, and the workflow that runs its modules' jobs
 ```
 
 **The framework never runs anything.** It writes templates out; a tenant runs its own copies.

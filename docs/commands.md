@@ -188,8 +188,12 @@ roster connector add sentry --staff cto --apply
 roster connector add supabase --set project_ref=abc123 --read-only --apply
 ```
 
-Notion's hosted server signs in with a browser, so it is added from the hosted portal's
-Connectors page.
+Notion's hosted server signs in with a browser, so it is added from the hosted portal, under
+**Services for staff** on the Modules screen.
+
+Connectors are [modules](modules.md#connectors-are-modules) with only a service, so
+`roster module enable <name>` and `roster module disable <name>` do the same as `add` and
+`remove` for a name in the catalogue.
 
 ## `roster module`
 
@@ -208,23 +212,44 @@ roster module disable <id> [--apply]
 --name <name>        what a new module is called (default: from its id)
 --summary <text>     one sentence saying what a new module gives the org
 --owner <handle>     whose brain repo holds its data and runs its jobs
+                     (default: its current owner, or the first staff member it suggests)
 --staff <handles>    who else it is given to, comma separated
 --set <field=value>  a setting it needs, such as --set site=1b2c3d
 --keep-key           change who has it without asking for its keys again
 --apply              do it
 ```
 
-`list` shows every module in `modules/`, which are turned on, whose they are, and what is wrong
-with any. `new` writes a module that is valid but does nothing yet, with the format in comments,
-and does not commit it. `validate` checks every module, or one, and what `org.yaml` says about
-it, and exits non-zero if anything is wrong, so it can gate a pull request. `enable` asks for the
-module's keys at a prompt that does not echo, stores them as GitHub secrets every brain repo can
-read, and commits `org.yaml`. `disable` deletes the keys and takes the module out of `org.yaml`,
-and leaves its data where it is.
+`list` shows the modules that are turned on, whose they are and what is wrong with any; the ones
+that are not, and whether each is roster's or the org's own; and the services for staff.
+
+`new` writes `modules/<id>/module.yaml`, valid but doing nothing yet, with every part in comments,
+and a `README.md`. It does not commit. It refuses an id that is taken, or that belongs to a module
+roster ships.
+
+`validate` checks every module, or one, and what `org.yaml` says about it, and exits non-zero if
+anything is wrong, so it can gate a pull request. See
+[what validate checks](modules.md#what-validate-checks).
+
+`enable` refuses a module with problems, and one that `org.yaml` would get wrong (no owner, a
+missing setting, a module it uses that is off). Otherwise it prints the module's setup
+instructions, asks for each key at a prompt that does not echo, checks it against the key's
+pattern, stores it as a GitHub secret every brain repo can read (`MODULE_<ID>_<FIELD>`), commits
+`org.yaml`, and writes the modules workflow into each brain repo checked out beside the ops repo.
+A brain that is not checked out is named; `roster upgrade --apply` there writes it. `--keep-key`
+changes the owner, staff or settings without asking for the keys again.
+
+`disable` refuses while another turned-on module uses this one. Otherwise it deletes the keys,
+takes the module out of `org.yaml`, and rewrites the modules workflows. Its data stays where it
+is.
+
+For a name in the [catalogue](connectors.md#the-catalogue), `enable` and `disable` are
+`roster connector add` and `remove`.
 
 ```bash
 roster module new weekly-read --name "Weekly read" --apply
-roster module enable umami --owner cmo --set site=1b2c3d --apply
+roster module validate weekly-read
+roster module enable umami --owner cmo --set site=1b2c3d --set since=2026-07-01 --apply
+roster module enable umami --staff cto --keep-key --apply
 ```
 
 ## `roster run <handle>`

@@ -10,12 +10,17 @@ A connector gives staff an outside service to use in their runs: errors from Sen
 Linear, payments in Stripe. Each one is an [MCP](https://modelcontextprotocol.io) server, and the
 staff member's coding agent calls it like any other tool.
 
-Add one from the portal's **Connectors** screen: pick the service, follow the steps to get a key,
-paste it, tick who can use it, and save. Or from a terminal:
+Add one from the portal's **Modules** screen, under **Services for staff**: pick the service,
+follow the steps to get a key, paste it, tick who can use it, and save. Or from a terminal:
 
 ```bash
 roster connector add sentry --staff cto --apply
 ```
+
+A connector is a [module](modules.md) with only a service: it is turned on in the same
+`modules:` block, and `roster module enable sentry` does the same as `roster connector add
+sentry`. A module of the org's own can give staff a service too, with an
+[`mcp:` part](modules.md#a-service-for-staff), alongside a walkthrough, jobs and pages.
 
 ## What happens when you add one
 
@@ -100,7 +105,8 @@ model may not see them.
 Notion's hosted MCP server takes no key: it signs in with a browser. A run cannot do that, so the
 [hosted portal](hosting.md) does it once and keeps the sign-in:
 
-1. On the Connectors screen, pick Notion, tick who can use it, and press **Sign in to Notion**.
+1. Under **Services for staff** on the Modules screen, pick Notion, tick who can use it, and
+   press **Sign in to Notion**.
 2. Notion asks which pages to share. The portal keeps the sign-in, sealed under its session key,
    in a KV namespace of its own.
 3. Each run asks the portal for a fresh access token. It proves which run it is with GitHub's own
@@ -109,14 +115,14 @@ Notion's hosted MCP server takes no key: it signs in with a browser. A run canno
 
 This needs the hosted portal, with a KV namespace bound as `CONNECTORS`. `roster portal deploy`
 creates one. A sign-in Notion has not used for 30 days, or one older than 180 days, has to be
-done again; the Connectors screen says so.
+done again; the Modules screen says so.
 
 Without the hosted portal, use `notion-key`: an internal integration's secret, pasted like any
 other key.
 
 ## A service that is not in the catalogue
 
-On the Connectors screen, pick **Custom server** and give it a name and its MCP URL (https).
+Under **Services for staff**, pick **Custom server** and give it a name and its MCP URL (https).
 Then choose how it signs in:
 
 - **Key**: a header name (`Authorization` unless you change it) and its value, for example
@@ -131,7 +137,7 @@ read if that is what you want.
 A server run as a command, or one with more than one key, is written out in `org.yaml`, with a `url` or a `command`, and the names of the keys it needs:
 
 ```yaml
-connectors:
+modules:
   acme-api:
     staff: [cto]
     url: https://mcp.acme.dev/mcp
@@ -153,6 +159,10 @@ roster connector add acme-api --url https://mcp.acme.dev/mcp --secret TOKEN --ap
 ```
 
 A name is lower case letters, digits and `-`, because it becomes part of each tool's name.
+
+To give such a service setup steps, a `README.md` and a `STAFF.md` that tells staff how to use
+it, make it a module folder with an [`mcp:` part](modules.md#a-service-for-staff) instead. Its
+keys are then `MODULE_<ID>_<FIELD>` secrets.
 
 ## Safety
 

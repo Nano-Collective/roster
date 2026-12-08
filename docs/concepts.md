@@ -39,8 +39,12 @@ instructions. Edit it freely: the
 commits and pushes. A change here reaches everybody on their next run, which is the point: a
 rule every staff member should follow is one edit, not one per repo.
 
+**`modules/` is shared.** Each folder is a [module](#modules): the ones roster ships, which
+belong to the framework, and the org's own, which belong to the org.
+
 **Everything else is machinery** and belongs to the framework: `compose.mjs`, `agents.mjs`,
-`runner-plan.mjs`, `inflight.mjs`, `run-record.mjs`, `status-week.mjs`, `.github/workflows/session.yaml`. Editing these works right up until the
+`connectors.mjs`, `modules.mjs`, `runner-plan.mjs`, `inflight.mjs`, `run-record.mjs`,
+`status-week.mjs`, `.github/workflows/session.yaml`, `.github/workflows/module-job.yaml`. Editing these works right up until the
 framework changes the same file, at which point your change is a conflict at best and silently
 reverted at worst. Fix machinery in the framework, then `roster upgrade`.
 
@@ -74,7 +78,21 @@ A staff member's repository *is* their memory. There is no database.
 | `memory/INDEX.md` | one line per fact, read in full at every boot |
 | `memory/notes/` | the argument behind a fact, read only when that fact is in play |
 | `log/decisions.md` | why things were decided. Not boot context. |
-| `.github/workflows/` | two callers, about forty lines each |
+| `data/<module>/` | what the modules this staff member owns have written. Only the module writes here. |
+| `.github/workflows/` | the callers, about forty lines each, and `<handle>-modules.yaml` when they own a module with jobs |
+
+## Modules
+
+A module is a capability the org turns on: data that arrives on a schedule, a page in the portal,
+a job that runs from a button, a check that opens an issue when it fails, a service for staff.
+Each is a folder in the ops repo's `modules/`, turned on in `org.yaml` with an **owner**, the
+staff member whose brain repo holds its data and runs its jobs.
+
+A module's jobs are scripts with no agent in them, so they cost nothing to run and do the same
+thing every time. Staff are told which modules they have and where their data is, and read it in
+their runs. When work needs to happen without an agent, staff make a module rather than a
+workflow of their own, so the portal can show it and everybody else can use it.
+[More](modules.md).
 
 ## Charter and manifest
 

@@ -31,11 +31,11 @@ ran at all.
 | `repo.visibility` | A repo's real visibility disagrees with what `org.yaml` records. Cosmetic, but the posture it records is then fiction. |
 | `agent` | Which runner this org uses, resolved from the tenant's own `agents.mjs`. **fail** if `org.yaml` names one it does not know. |
 | `agent.config` | **fail.** The agent needs a config file of its own and it is missing, or still has a `FILL IN` in it. Nanocoder is the one preset that does: it is a client rather than a model, so without a provider it starts, finds nothing to call, and exits. |
-| `connector` | Each [connector](connectors.md) in `org.yaml` is usable: in the catalogue or written out with a `url` or `command`, with any setting it needs. A run leaves out one that is not. |
+| `connector` | Each [connector](connectors.md) (a module with only a service) in `org.yaml` is usable: in the catalogue or written out with a `url` or `command`, with any setting it needs. A run leaves out one that is not. |
 | `connector.staff` | A connector is given to a handle that is not one of the staff. |
 | `module` | Each folder in the ops repo's `modules/` is a well-formed [module](modules.md). The finding names what is wrong, as `roster module validate` would. |
 | `module.org` | A module `org.yaml` turns on is not set up: no owner, a missing setting, a staff handle that is not real, or a module it uses that is off. Its jobs do not run until it is fixed. |
-| `module.workflow` | A workflow in a brain repo that roster did not write. The portal cannot see it and nobody else can reuse it; make it a module, or say why it cannot be one. |
+| `module.workflow` | A workflow in a brain repo that roster did not write. The portal cannot see it and nobody else can reuse it; [make it a module](modules.md#making-a-module), or say why it cannot be one. |
 | `business` | **fail** if `org/business.md` is missing. Every prompt is composed on top of it. |
 | `business.stub` | `org/business.md` is still the questions it shipped with. Nothing errors; the agents just write competent work about a business that does not exist. |
 | `priorities` | No `org/priorities.md`. Nothing breaks; each staff member just picks its own direction. See [concepts](concepts.md#priorities). |

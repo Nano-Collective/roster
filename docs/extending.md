@@ -1,12 +1,12 @@
 ---
 title: "Extending it"
-description: "The four seams, and which one to reach for."
+description: "The five seams, and which one to reach for."
 sidebar_order: 7
 ---
 
 # Extending it for your business
 
-Four seams, in the order you are likely to reach for them.
+Five seams, in the order you are likely to reach for them.
 
 ## 1. Change how everyone works
 
@@ -84,7 +84,26 @@ The portal renders it without knowing what the role is. `render` is one of `memo
 
 A surface is also a promise: `roster doctor` warns when one is declared and not on disk.
 
-## 4. Change what a new hire starts with
+## 4. Give the org a capability
+
+Make a [module](modules.md): a folder in the ops repo's `modules/` with a `module.yaml`, the
+scripts its jobs run, and its pages.
+
+```bash
+roster module new uptime --apply
+roster module validate uptime
+```
+
+This is the seam for anything that has to happen without an agent: data fetched on a schedule, a
+check that opens an issue when it fails, a button that posts a draft, a page of numbers, a service
+for staff. Once it is merged, it is turned on from the portal's Modules screen, which walks
+through its keys and writes the workflow that runs its jobs.
+
+Reach for a module before a hand-written workflow. A workflow in a brain repo is invisible to the
+portal, nobody else can reuse it, and `roster doctor` warns about it. Staff are told the same. See
+[making a module](modules.md#making-a-module).
+
+## 5. Change what a new hire starts with
 
 `templates/brain/` in the framework is what `roster hire` renders. Editing it changes every
 future hire and nothing that already exists.
@@ -101,6 +120,8 @@ Two classes of file, and the difference decides what `roster upgrade` does later
 
 ## What not to extend
 
-`compose.mjs`, `agents.mjs`, `runner-plan.mjs` and `session.yaml` are the framework's. Change
-them in the framework and run `roster upgrade`. Editing them in the tenant works until the
+`compose.mjs`, `agents.mjs`, `connectors.mjs`, `modules.mjs`, `runner-plan.mjs`,
+`session.yaml`, `module-job.yaml` and the modules roster ships are the framework's. Change them in
+the framework and run `roster upgrade`. To change what a built-in module does, write a module
+that `uses:` it. Editing them in the tenant works until the
 framework touches the same file, and `roster upgrade --check` fails on it for that reason.

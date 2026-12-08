@@ -418,26 +418,34 @@ What the org can do beyond its staff's own runs: data that arrives on a schedule
 at, jobs that run from a button, and services staff use in their runs. See [modules](modules.md).
 
 **Turned on** is a card for each module that is on: who owns it, who else has it, a button for
-each of its pages, and each of its jobs with when it runs and how it last went. **Run now**
-starts a job straight away, in its owner's repo; a job that runs from a button shows that button
-instead. **Edit** goes through its setup again, and **Turn off** asks once more, then deletes its
-keys and takes it out of `org.yaml`. Its data stays where it is.
+each of its pages, and each of its jobs with when it runs and how it last went. Its status says
+**Ready**, **Key missing**, **Last run failed** or **Needs fixing**, with what needs fixing listed.
+**Run now** starts a job straight away, in its owner's repo, and links to the run on GitHub; a
+job that runs from a button shows that button instead. **Edit** goes through its setup again;
+leave a key empty to keep the one stored. **Turn off** asks once more, then deletes its keys,
+takes it out of `org.yaml` and stops its jobs. Its data stays where it is. A module that another
+turned-on module uses cannot be turned off first.
 
 Below it is every module that can be turned on. Picking one walks through its setup one step at a
-time, as the module describes it: what to open, where to click, each setting and key, and who
-owns it. Keys are stored as GitHub secrets and never shown again. **Turn on** commits `org.yaml`,
-writes the workflow that runs its jobs into its owner's repo, starts its first run when it asks
-for one, and offers its page.
+time, as the module describes it: what to open, where to click, each setting and key, and last,
+whose it is and who else gets it. Keys are stored as GitHub secrets and never shown again.
+**Turn on** commits `org.yaml`, writes the workflow that runs its jobs into its owner's repo,
+starts its first run when it asks for one, and offers its page. A module with problems is shown
+with the first one, and cannot be picked until it is fixed.
 
 A module's page opens in place of the list. A page of blocks shows its numbers, charts and tables
-from the module's data; a page the module wrote itself runs in a sandbox, with its data and
-nothing else.
+from the module's data, and "No data yet." for a file no job has written; a page the module wrote
+itself runs in a sandbox, with its data and nothing else. See [pages](modules.md#pages).
+
+Modules are made in the ops repo, not here: see [making a module](modules.md#making-a-module).
 
 ### Services for staff
 
 Outside services the staff can use in their runs: Sentry, Linear, Stripe and the rest of the
 [catalogue](connectors.md#the-catalogue). These were Connectors; they are modules that only give
 staff a service.
+
+This section is what the Connectors screen was; links to it land here.
 
 What is connected is a list: each service, who can use it, and whether its key is stored. **Edit**
 changes who can use it, or replaces the key; **Remove** asks once more, then deletes the keys and

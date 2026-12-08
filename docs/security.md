@@ -197,6 +197,28 @@ A run gets a short-lived access token, and only after proving with GitHub's OIDC
 a job of this org's `session.yaml`; a token minted for any other audience, workflow or org is
 refused.
 
+## Module jobs
+
+A [module](modules.md)'s keys are GitHub secrets too, named `MODULE_<ID>_<FIELD>`, stored the same
+way as a connector's. They reach the modules workflow in the owner's brain repo through
+`secrets: inherit`. `modules.mjs` starts each job with an environment built from nothing: its own
+settings, its own keys, its data folder and the data folders of the modules it uses. It is not
+handed any other module's keys or a GitHub token. Anything it writes outside its data folder is
+undone, and the job fails.
+
+The checkouts keep no token in `.git/config`, and a clone of another brain drops it from its
+address, so the App token is only in the step that pushes the data. That is a guard against a
+job reading what it was not handed by accident, not a sandbox: the job runs as the same user, in
+the same runner, as the process that holds every key the brain inherits, and code that sets out
+to can reach them.
+
+So a job is code from the ops repo that runs with the reach of the whole modules workflow, and
+whoever merges a module should read its scripts as they would any workflow. That is why a module
+proposed by staff or over the MCP (`create_module`) arrives as a pull request, never a commit.
+Treat a module's keys as given to the module. A button passes its job an
+input from the portal, through the environment, never into a shell command; the job should still
+check it before using it.
+
 ## Trust in a prompt
 
 Everything composed into a prompt is content you or your agents wrote: `org/`, the charter, the

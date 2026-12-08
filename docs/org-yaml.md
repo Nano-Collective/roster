@@ -93,7 +93,9 @@ Anything else is a setting the service needs, such as Supabase's `project_ref`.
 ### `modules`
 
 The [modules](modules.md) this org has turned on, by id, with whose each is and its settings.
-Keys are never here: they are GitHub secrets.
+Each id is a folder in the ops repo's `modules/`, or a connector in the
+[catalogue](connectors.md#the-catalogue) (see [`connectors`](#connectors) above). Keys are never
+here: they are GitHub secrets named `MODULE_<ID>_<FIELD>`.
 
 ```yaml
 modules:
@@ -101,14 +103,24 @@ modules:
     owner: cmo
     staff: [cto]
     site: 1b2c3d
+    since: 2026-07-01
+  uptime:
+    owner: cto
+    url: https://example.com/
 ```
 
 | Field | Required | Means |
 |---|---|---|
-| `owner` | when it keeps data | The staff member whose brain repo holds its data and runs its jobs. |
-| `staff` | no | Handles of the other staff it is given to. |
+| `owner` | when it has jobs or data | The staff member whose brain repo holds its data and runs its jobs. |
+| `staff` | no | Handles of the other staff it is given to. They are told about it and can read its data. |
 
-Anything else is a setting the module asks for under `config:` in its `module.yaml`.
+Anything else is a setting the module asks for under `config:` in its `module.yaml`. A required
+setting has to be here, and a setting with a `pattern` has to match it.
+
+The portal's Modules screen and `roster module enable` write this block, keeping any comments and
+anything already under a module that they do not change. It can be edited by hand too; then run
+`roster upgrade --apply` so each owner's brain gets the workflow that runs its jobs. See
+[what validate checks](modules.md#what-validate-checks) for what has to be true here.
 
 ### `human` and `humans`
 

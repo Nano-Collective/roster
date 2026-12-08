@@ -940,7 +940,13 @@ const ROUTES: Record<string, Route> = {
       actor.gh,
       `${portal.org}/${portal.opsName}`,
       `module/${id}-${Date.now().toString(36)}`,
-      Object.entries(files).map(([rel, text]) => ({ path: `modules/${id}/${rel}`, text })),
+      [
+        ...Object.entries(files).map(([rel, text]) => ({ path: `modules/${id}/${rel}`, text })),
+        // A change sends the whole folder: a file it leaves out goes.
+        ...filesIn(join(portal.ws.opsDir, "modules", id))
+          .filter((rel) => !(rel in files))
+          .map((rel) => ({ path: `modules/${id}/${rel}`, text: null })),
+      ],
       `${existed ? "Module: change" : "Module: add"} ${mod.name}`,
       [
         why || `${existed ? "A change to" : "A new module,"} ${mod.name}: ${mod.summary}`,
@@ -1882,6 +1888,16 @@ function proposedFiles(id: string, given: unknown): Record<string, string> {
   return out;
 }
 
+/** Every file under a folder, by its path inside it, or none when there is no folder. */
+function filesIn(dir: string, at = ""): string[] {
+  const here = at ? join(dir, at) : dir;
+  if (!existsSync(here) || !statSync(here).isDirectory()) return [];
+  return (readdirSync(here) as string[]).flatMap((name) => {
+    const rel = at ? `${at}/${name}` : name;
+    return statSync(join(dir, rel)).isDirectory() ? filesIn(dir, rel) : [rel];
+  });
+}
+
 /** The ops folder as it would be with one module's folder replaced by these files. */
 function overlay(opsDir: string, id: string, files: Record<string, string>) {
   const root = join(opsDir, "modules", id);
@@ -1919,7 +1935,7 @@ async function proposeFiles(
   gh: GitHub,
   repo: string,
   branch: string,
-  changes: Array<{ path: string; text: string }>,
+  changes: Array<{ path: string; text: string | null }>,
   title: string,
   text: string,
 ): Promise<{ url: string; number: number }> {
@@ -1943,7 +1959,11 @@ async function proposeFiles(
   const tree = await gh.request<{ sha: string }>("POST", `repos/${repo}/git/trees`, {
     body: {
       base_tree: head.data!.tree.sha,
-      tree: changes.map((c) => ({ path: c.path, mode: "100644", type: "blob", content: c.text })),
+      tree: changes.map((c) =>
+        c.text === null
+          ? { path: c.path, mode: "100644", type: "blob", sha: null }
+          : { path: c.path, mode: "100644", type: "blob", content: c.text },
+      ),
     },
   });
   if (!tree.ok) fail("writing the files", tree.error);

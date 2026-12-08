@@ -68,6 +68,8 @@ jobs:
           repository: ${{ inputs.ops_repo }}
           path: roster-ops
           token: ${{ steps.token.outputs.token }}
+          # Not left in .git/config, where a job's script could read it.
+          persist-credentials: false
 
       - name: Check out the brain
         uses: actions/checkout@v7
@@ -75,6 +77,8 @@ jobs:
           repository: ${{ github.repository }}
           path: brain
           token: ${{ steps.token.outputs.token }}
+          # Not left in .git/config, where a job's script could read it.
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -110,6 +114,7 @@ jobs:
         working-directory: brain
         env:
           SLUG: ${{ steps.token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
           PATHS: ${{ steps.run.outputs.paths }}
           LABEL: ${{ steps.run.outputs.label }}
         run: |
@@ -123,8 +128,10 @@ jobs:
             exit 0
           fi
           git commit --quiet -m "data: $LABEL"
+          # The token only here, for this pull and push, never written to .git/config.
+          AUTH="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           for attempt in 1 2 3; do
-            if git pull --rebase --quiet && git push --quiet; then exit 0; fi
+            if git -c "$AUTH" pull --rebase --quiet && git -c "$AUTH" push --quiet; then exit 0; fi
             sleep $((attempt * 5))
           done
           echo "::error::could not push what the jobs wrote"

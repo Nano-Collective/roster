@@ -730,6 +730,8 @@ async function main(argv) {
       where = join(process.env.RUNNER_TEMP ?? opsDir, `brain-${handle}`);
       try {
         execFileSync("git", ["clone", "--quiet", "--depth", "1", `https://x-access-token:${token}@github.com/${org.org}/${entry.dir ?? entry.handle}.git`, where]);
+        // The token was in the address for the clone only: not left where a job could read it.
+        execFileSync("git", ["-C", where, "remote", "set-url", "origin", `https://github.com/${org.org}/${entry.dir ?? entry.handle}.git`]);
       } catch {
         process.stderr.write(`::warning::could not read ${handle}'s brain for a module it owns\n`);
         where = null;
