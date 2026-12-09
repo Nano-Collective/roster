@@ -1909,7 +1909,10 @@ function filesIn(dir: string, at = ""): string[] {
 
 /** The ops folder as it would be with one module's folder replaced by these files. */
 function overlay(opsDir: string, id: string, files: Record<string, string>) {
-  const root = resolve(opsDir, "modules", id);
+  /* Resolved on both sides of every comparison. A path with no drive, which is what a hosted
+     portal's workspace is, gains one from `resolve` on Windows and not from `join`. */
+  const all = resolve(opsDir, "modules");
+  const root = resolve(all, id);
   const rel = (p: string) => relative(root, resolve(p)).split("\\").join("/");
   // `sep`, not "/": on Windows these paths have backslashes, and no file was ever "mine".
   const mine = (p: string) => resolve(p) === root || resolve(p).startsWith(root + sep);
@@ -1920,9 +1923,7 @@ function overlay(opsDir: string, id: string, files: Record<string, string>) {
   }
   return {
     existsSync: (p: string) =>
-      mine(p)
-        ? rel(p) in files || dirs.has(rel(p))
-        : resolve(p) === join(opsDir, "modules") || existsSync(p),
+      mine(p) ? rel(p) in files || dirs.has(rel(p)) : resolve(p) === all || existsSync(p),
     readFileSync: (p: string, enc?: BufferEncoding) => {
       if (!mine(p)) return readFileSync(p, enc ?? "utf8");
       const text = files[rel(p)];
@@ -1931,7 +1932,7 @@ function overlay(opsDir: string, id: string, files: Record<string, string>) {
     },
     readdirSync: (p: string) => {
       const base = existsSync(p) ? (readdirSync(p) as string[]) : [];
-      return resolve(p) === join(opsDir, "modules") && !base.includes(id) ? [...base, id] : base;
+      return resolve(p) === all && !base.includes(id) ? [...base, id] : base;
     },
     statSync: (p: string) => (mine(p) ? { isDirectory: () => dirs.has(rel(p)) } : statSync(p)),
   };
