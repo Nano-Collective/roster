@@ -347,6 +347,8 @@ function jobWorld() {
   mkdirSync(brainDir);
   const git = (args: string[], cwd: string) => execFileSync("git", args, { cwd, encoding: "utf8" });
   git(["init", "-q"], brainDir);
+  // A Windows runner checks files out with CRLF, and a restored file is then not what was written.
+  git(["config", "core.autocrlf", "false"], brainDir);
   write(brainDir, "STATE.md", "state\n");
   git(["add", "."], brainDir);
   git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], brainDir);

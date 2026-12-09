@@ -1,4 +1,4 @@
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 // @ts-expect-error: vendored plain JS, with no types on purpose
 import * as frameworkComposer from "../../templates/ops/compose.mjs";
 import { type ActRequest, act, wouldWake } from "../lib/act.js";
@@ -1909,9 +1909,10 @@ function filesIn(dir: string, at = ""): string[] {
 
 /** The ops folder as it would be with one module's folder replaced by these files. */
 function overlay(opsDir: string, id: string, files: Record<string, string>) {
-  const root = join(opsDir, "modules", id);
+  const root = resolve(opsDir, "modules", id);
   const rel = (p: string) => relative(root, resolve(p)).split("\\").join("/");
-  const mine = (p: string) => resolve(p) === root || resolve(p).startsWith(`${root}/`);
+  // `sep`, not "/": on Windows these paths have backslashes, and no file was ever "mine".
+  const mine = (p: string) => resolve(p) === root || resolve(p).startsWith(root + sep);
   const dirs = new Set([""]);
   for (const f of Object.keys(files)) {
     const parts = f.split("/");
