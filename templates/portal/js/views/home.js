@@ -15,7 +15,7 @@ import { commandLine } from "./notready.js";
 import { runOnce } from "./runonce.js";
 import { parseReport } from "../report.js";
 import { icon, iconHTML, staffIcon } from "../icons.js";
-import { ensureInbox, stampCounts } from "../refresh.js";
+import { ensureInbox, settle, stampCounts } from "../refresh.js";
 import { go, render } from "../router.js";
 import { threadInto } from "./inbox.js";
 import { humansOf, S } from "../state.js";
@@ -431,7 +431,7 @@ function needRow(e, first, me = null) {
         REFUSED.delete(keyOf(item));
         try {
           await writes(() => post({ action: "approve", repo: item.repo, number: item.number }));
-          item.reviewDecision = "APPROVED";
+          settle(item, { reviewDecision: "APPROVED" });
           note.textContent = "Approved.";
           approve.remove();
           if (!blocked) actions.append(merge());
@@ -478,18 +478,41 @@ async function say(e, text, note, actions) {
   const said = String(text ?? "").trim();
   if (!said) return;
   const mention = e.staff?.mention ?? "";
-  await act(e.item, note, actions, { action: "comment", repo: e.item.repo, number: e.item.number, body: `${mention} ${said}`.trim() }, "Sent.");
+  const body = `${mention} ${said}`.trim();
+  const now = new Date().toISOString();
+  await act(e.item, note, actions, { action: "comment", repo: e.item.repo, number: e.item.number, body }, "Sent.", {
+    lastComment: { author: meLogin(), body, createdAt: now },
+    updatedAt: now,
+  });
+}
+
+/** Who a press here is made as: the signed-in person, or the org's first. */
+function meLogin() {
+  return S.me || humansOf()[0]?.github || "";
 }
 
 function done(e, note, actions) {
-  return act(e.item, note, actions, { action: "close", repo: e.item.repo, number: e.item.number, body: "Done." }, "Closed.");
+  const now = new Date().toISOString();
+  return act(e.item, note, actions, { action: "close", repo: e.item.repo, number: e.item.number, body: "Done." }, "Closed.", {
+    state: "CLOSED",
+    closedAt: now,
+    closedBy: meLogin(),
+    updatedAt: now,
+  });
 }
 
 function merge_(e, note, actions) {
-  return act(e.item, note, actions, { action: "merge", repo: e.item.repo, number: e.item.number }, "Merged.");
+  return act(e.item, note, actions, { action: "merge", repo: e.item.repo, number: e.item.number }, "Merged.", {
+    state: "MERGED",
+    updatedAt: new Date().toISOString(),
+  });
 }
 
-async function act(item, note, actions, payload, ok) {
+/**
+ * @param changes  what the press is known to change on the item. It is made here at once and
+ *                 kept until GitHub shows it, so no repaint or late read brings the row back.
+ */
+async function act(item, note, actions, payload, ok, changes) {
   for (const b of actions.querySelectorAll("button")) b.disabled = true;
   note.className = "meta";
   note.textContent = "Working…";
@@ -497,6 +520,8 @@ async function act(item, note, actions, payload, ok) {
   try {
     await writes(() => post(payload));
     note.textContent = ok;
+    settle(item, changes);
+    stampCounts();
     // Done is done: the card goes now, rather than when GitHub next answers.
     const card = actions.closest?.(".homeneed, .homeline");
     if (card) {
@@ -867,7 +892,10 @@ function requestRow(e) {
 function closedRow(e) {
   const note = el("span", { className: "meta" });
   const reopen = button("Reopen", false, () =>
-    act(note, holder, { action: "reopen", repo: e.item.repo, number: e.item.number }, "Reopened."),
+    act(e.item, note, holder, { action: "reopen", repo: e.item.repo, number: e.item.number }, "Reopened.", {
+      state: "OPEN",
+      updatedAt: new Date().toISOString(),
+    }),
   );
   const holder = el("div", { className: "row" }, [note, reopen]);
   return listRow(e, {

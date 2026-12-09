@@ -26,14 +26,22 @@ import { humansOf, openCount, S, unreadCount } from "./state.js";
  * everything else takes whatever is in flight or already loaded.
  */
 let inflight = null;
+/* Reads are numbered, and an older one never replaces a newer one. A read takes seconds, so one
+   that set off before a press could land after the read that press asked for, and put back what
+   the press had just dealt with. */
+let asks = 0;
+let landed = 0;
 
 export function ensureInbox(force) {
   if (!force && S.inbox) return Promise.resolve(S.inbox);
   if (!force && inflight) return inflight;
+  const n = ++asks;
   const asked = getInbox(force)
     .then((data) => {
-      S.inbox = data;
       if (inflight === asked) inflight = null;
+      if (n < landed) return S.inbox ?? data;
+      landed = n;
+      S.inbox = resettle(data);
       return data;
     })
     .catch((err) => {
@@ -42,6 +50,38 @@ export function ensureInbox(force) {
     });
   inflight = asked;
   return asked;
+}
+
+/**
+ * What you have just done to an item, kept until GitHub's own answer shows it.
+ *
+ * A press changes one thing that is known: it is closed, merged, approved, or the last word on
+ * it is yours. The item here is changed at once, so every repaint has it right. But the next
+ * read of the inbox can still be from before the press: one already on its way, or GitHub
+ * answering from a copy that has not caught up. That read used to replace the item with the old
+ * one, and something you had dealt with came back to Needs you. So each change is kept with the
+ * `updatedAt` the item had before it, and made again to any read that still has that
+ * `updatedAt`. Once GitHub shows the item has moved, its answer stands.
+ */
+const refOf = (item) => item.repo + "#" + item.number;
+const settled = () => (S.settled ??= new Map());
+
+export function settle(item, changes) {
+  const key = refOf(item);
+  const held = settled().get(key);
+  settled().set(key, { was: held?.was ?? item.updatedAt, changes: { ...held?.changes, ...changes } });
+  const current = (S.inbox?.items ?? []).find((i) => refOf(i) === key);
+  if (current) Object.assign(current, changes);
+  if (current !== item) Object.assign(item, changes);
+}
+
+function resettle(data) {
+  for (const [key, { was, changes }] of settled()) {
+    const item = (data.items ?? []).find((i) => refOf(i) === key);
+    if (item && item.updatedAt === was) Object.assign(item, changes);
+    else settled().delete(key);
+  }
+  return data;
 }
 
 /**
@@ -98,6 +138,7 @@ export async function refreshAll(soft) {
     S.data = await getOrg();
     S.inbox = null; // the inbox re-fetches itself on next paint
     inflight = null;
+    landed = asks; // a read already out is from before the sync
     S.loadedAt = new Date();
     // A step may have been finished since: a first run, a credential added on another machine.
     forgetReadiness();
@@ -133,6 +174,7 @@ export async function refreshQuietly() {
     if (changed || (S.sync?.results ?? []).some((r) => r.pulled)) {
       S.inbox = null;
       inflight = null;
+      landed = asks;
       render();
       countInBackground();
     }

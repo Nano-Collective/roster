@@ -695,6 +695,7 @@ const ALIAS: Record<string, string> = {
   moduleOpen: "moduleOpen",
   sync: "sync",
   loadedAt: "loadedAt",
+  settled: "settled",
 };
 
 let mods: any = null;
@@ -723,6 +724,7 @@ const DEFAULTS = {
   data: null,
   docs: null,
   inbox: null,
+  settled: null,
   runs: null,
   sync: null,
   loadedAt: null,
@@ -2079,6 +2081,65 @@ test("a refused merge on Home survives the next repaint", async () => {
 
   const shown = walkNodes(s._byId.main).find((n: any) => n.className === "meta err");
   assert.equal(shown?.textContent, why);
+});
+
+test("something dealt with on Home stays gone when the next read is from before the press", async () => {
+  /* Merging took the row away, and then the inbox was read again. A read already on its way, or
+     GitHub answering from a copy that had not caught up, still had the pull request open, and it
+     came back to Needs you with its Merge button. */
+  const s = await renderAll();
+  const [a] = ORG.staff;
+  const pr = {
+    repo: a.brain,
+    number: 41,
+    title: "Ready to land",
+    labels: [],
+    kind: "pr",
+    state: "OPEN",
+    author: a.handle,
+    assignees: [],
+    body: "",
+    checks: "passing",
+    mergeable: "MERGEABLE",
+    createdAt: "2026-09-01T00:00:00Z",
+    updatedAt: "2026-09-02T00:00:00Z",
+    url: "",
+    events: [],
+    comments: [],
+  };
+  s.INBOX = { items: [{ ...pr }], repos: [], errors: [] };
+  s.LIVE = { staff: ORG.staff.map((x: any) => ({ handle: x.handle, running: [], finished: [] })) };
+  s.view = "home";
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+
+  let answer: any = { items: [{ ...pr }], repos: [], errors: [] };
+  s.fetch = async (u: string) => {
+    const body = String(u).startsWith("/api/inbox")
+      ? answer
+      : String(u) === "/api/live"
+        ? s.LIVE
+        : { ok: true };
+    return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+  };
+  button(s._byId.main, "Merge").onclick();
+  await new Promise((r) => setTimeout(r, 20));
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+
+  const text = () =>
+    walkNodes(s._byId.main)
+      .map((n) => String(n.textContent ?? ""))
+      .join(" ");
+  assert.throws(() => button(s._byId.main, "Merge"), /no button called/);
+  assert.match(text(), /Nothing needs you\./);
+
+  // Once GitHub shows the item has moved since, what it says stands: here, it was reopened.
+  answer = { items: [{ ...pr, updatedAt: "2026-09-03T00:00:00Z" }], repos: [], errors: [] };
+  s.INBOX = null;
+  s.render();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(button(s._byId.main, "Merge"));
 });
 
 test("replying is a dialog on the header, not a box at the end of the thread", async () => {

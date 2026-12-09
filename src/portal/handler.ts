@@ -96,6 +96,8 @@ export interface Portal {
   /** Short-lived answers, so switching views does not ask GitHub again. Per person where it differs. */
   caches: {
     inbox: Map<string, { at: number; body: string }>;
+    /** When each person last wrote, so an inbox read from before it is never kept. */
+    wrote: Map<string, number>;
     labels: Map<string, { at: number; labels: unknown[] }>;
     runs: { at: number; body: unknown } | null;
     progress: Map<string, { at: number; body: unknown }>;
@@ -144,6 +146,7 @@ export function createPortal(opts: {
     bin: opts.bin ?? "roster",
     caches: {
       inbox: new Map(),
+      wrote: new Map(),
       labels: new Map(),
       runs: null,
       progress: new Map(),
@@ -1322,6 +1325,7 @@ const ROUTES: Record<string, Route> = {
     try {
       const result = await act(actor.gh, payload);
       portal.caches.inbox.delete(actor.id); // the inbox is now wrong
+      portal.caches.wrote.set(actor.id, Date.now());
       return json(result);
     } catch (err) {
       return json({ error: String((err as Error)?.message ?? err) }, 400);
@@ -1413,6 +1417,7 @@ const ROUTES: Record<string, Route> = {
     if (!fresh && cache && Date.now() - cache.at < TTL) return text(cache.body, JSON_TYPE);
     const { org } = await ready(c);
     const repos = knownRepos(portal);
+    const began = Date.now();
     const [data, unread] = await Promise.all([
       fetchInbox(actor.gh, repos),
       unreadFor(actor.gh, org.org).catch(() => new Map()),
@@ -1424,7 +1429,11 @@ const ROUTES: Record<string, Route> = {
       repos,
       fetchedAt: new Date().toISOString(),
     });
-    portal.caches.inbox.set(actor.id, { at: Date.now(), body: out });
+    /* A read that was out while they wrote may predate the write. It still answers this
+       request, but it is not kept: it would be served again as the inbox for the next 45s. */
+    if ((portal.caches.wrote.get(actor.id) ?? 0) < began) {
+      portal.caches.inbox.set(actor.id, { at: Date.now(), body: out });
+    }
     return text(out, JSON_TYPE);
   },
 

@@ -7,7 +7,7 @@ import { icon, iconHTML, staffIcon } from "../icons.js";
 import { mdlite } from "../md.js";
 import { attachMentions } from "../mention.js";
 import { canRun } from "../readiness.js";
-import { ensureInbox, refreshAll, stampCounts } from "../refresh.js";
+import { ensureInbox, refreshAll, settle as settleInbox, stampCounts } from "../refresh.js";
 import { humanLabel, humansOf, isHuman, S, writeHash } from "../state.js";
 import { renderDiff } from "./changed.js";
 
@@ -713,9 +713,8 @@ function inboxScreen(m, opts) {
        been re-read since this row was drawn, and then `item` is an old copy: changing only it
        redrew the thread from the fresh one, still open and unapproved, as if nothing happened. */
     const settle = (changes) => {
-      Object.assign(item, changes);
-      const current = find(item);
-      if (current && current !== item) Object.assign(current, changes);
+      // Kept against the next read of the inbox too, which can be from before the write.
+      settleInbox(item, changes);
       const kept = THREADS.get(key);
       if (kept) Object.assign(kept, changes);
     };
@@ -915,6 +914,8 @@ function inboxScreen(m, opts) {
         );
         if (at >= 0) {
           const old = S.inbox.items[at];
+          // The reply is the last word now, even if the next read of the inbox predates it.
+          if (fresh.lastComment) settleInbox(old, { lastComment: fresh.lastComment });
           THREADS.set(item.repo + "#" + item.number, fresh);
           THREAD_AT.set(item.repo + "#" + item.number, Date.now());
           // A single thread does not know which part of the org it is in, or whether it is unread.

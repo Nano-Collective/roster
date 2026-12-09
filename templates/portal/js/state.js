@@ -48,6 +48,8 @@ export const S = {
   me: null,
   docs: null,
   inbox: null,
+  /** What you have just done to items, kept until GitHub's own answer shows it. See refresh.js. */
+  settled: null,
   /** /api/runs. Kept once read: it is minutes of downloads on a cold cache. */
   runs: null,
   sync: null,
