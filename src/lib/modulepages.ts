@@ -103,29 +103,60 @@ export function readPage(
     );
 
   const tried = new Set<string>();
-  const take = (name: string) => {
+  const unshown = new Set<string>();
+  const cannotShow = (name: string) => `${name} is not text a page can show, or is too big to send`;
+  /**
+   * Reads one file into the page, and says whether it did. `listed` is a file the page came
+   * across in a folder rather than one it named: one of those that cannot be shown is left out
+   * without a word, since nobody asked for it.
+   */
+  const take = (name: string, listed = false): boolean => {
     // Once per file, however many blocks read it, so a missing file is said once.
-    if (tried.has(name)) return;
+    if (tried.has(name)) {
+      // Passed over quietly in a folder, and now asked for by name: say so, once.
+      if (!listed && unshown.delete(name)) out.problems.push(cannotShow(name));
+      return name in out.files;
+    }
     tried.add(name);
-    if (!safeName(name)) return out.problems.push(`${name} is not a file this page can read`);
+    const refuse = (why: string) => {
+      out.problems.push(why);
+      return false;
+    };
+    if (!safeName(name)) return refuse(`${name} is not a file this page can read`);
     const [prefix, rest] = name.includes(":") ? name.split(":", 2) : ["", name];
     if (!homes.has(prefix!)) {
-      return out.problems.push(`${name}: ${e.name} does not use ${prefix}, so it cannot read it`);
+      return refuse(`${name}: ${e.name} does not use ${prefix}, so it cannot read it`);
     }
     const where = homes.get(prefix!);
-    if (!where) return out.problems.push(`${name}: that module keeps no data yet`);
-    const text = read(where.dir, `${where.data}${rest}`);
-    if (text === undefined) return out.missing.push(name);
+    if (!where) return refuse(`${name}: that module keeps no data yet`);
+    let text: string | undefined;
+    try {
+      text = read(where.dir, `${where.data}${rest}`);
+    } catch {
+      // A picture, or a file too big to hold: the hosted portal keeps the text of neither, and
+      // reading one throws. A page cannot show it, and that is no reason to lose the page.
+      if (listed) unshown.add(name);
+      else out.problems.push(cannotShow(name));
+      return false;
+    }
+    if (text === undefined) {
+      out.missing.push(name);
+      return false;
+    }
     size += text.length;
-    if (size > MAX_FILES) return out.problems.push(`${name} was left out: the page is too big`);
+    if (size > MAX_FILES) {
+      out.problems.push(`${name} was left out: the page is too big`);
+      return false;
+    }
     out.files[name] = text;
+    return true;
   };
 
   if (out.kind === "html") {
     out.html = source;
     for (const [prefix, where] of homes) {
       if (!where) continue;
-      for (const f of list(where.dir, where.data)) take(prefix ? `${prefix}:${f}` : f);
+      for (const f of list(where.dir, where.data)) take(prefix ? `${prefix}:${f}` : f, true);
     }
     return out;
   }
@@ -149,10 +180,12 @@ export function readPage(
       const folder = String(b.folder ?? "");
       const where = homes.get("");
       if (where && safeName(folder || "x")) {
+        // Only what can be shown: a draft's picture sits beside it in the folder, and is not
+        // itself something to list with a button.
         b.items = list(where.dir, `${where.data}${folder}`)
           .filter((f) => !f.startsWith("_"))
-          .map((f) => `${folder}${f}`);
-        for (const f of b.items as string[]) take(f);
+          .map((f) => `${folder}${f}`)
+          .filter((f) => take(f, true));
       }
     } else if (b.type !== "note") {
       if (!b.file) out.problems.push(`block ${i + 1} (${b.type}) needs a file`);

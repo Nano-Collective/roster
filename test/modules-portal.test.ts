@@ -27,6 +27,13 @@ jobs:
 pages:
   - { id: overview, title: Overview, file: pages/overview.yaml }
   - { id: custom, title: Custom, file: pages/custom/index.html }
+  - { id: outbox, title: Outbox, file: pages/outbox.yaml }
+`;
+
+const OUTBOX = `title: Outbox
+blocks:
+  - { type: files, folder: outbox/ }
+  - { type: table, file: outbox/picture.jpg }
 `;
 
 const PAGE = `title: Traffic, week by week
@@ -58,6 +65,9 @@ async function setup(opts: { on?: boolean } = {}) {
   write("roster-ops/modules/traffic/pages/overview.yaml", PAGE);
   write("roster-ops/modules/traffic/pages/custom/index.html", "<p>mine</p>");
   write("cmo/data/traffic/series.csv", "week,visits\n2026-11-02,10\n2026-11-09,15\n");
+  write("roster-ops/modules/traffic/pages/outbox.yaml", OUTBOX);
+  write("cmo/data/traffic/outbox/draft.md", "A draft.\nImage: picture.jpg\n");
+  write("cmo/data/traffic/outbox/picture.jpg", "not really a picture");
   write(
     "cmo/data/traffic/_runs.json",
     JSON.stringify([{ job: "weekly", at: "2026-11-30T06:00:00Z", ok: true, trigger: "schedule" }]),
@@ -124,6 +134,17 @@ test("a page is sent with the files its blocks read, and no file outside its dat
   assert.equal(custom.kind, "html");
   assert.equal(custom.html, "<p>mine</p>");
   assert.deepEqual(Object.keys(custom.files).sort(), ["_runs.json", "series.csv"]);
+});
+
+test("a picture beside a draft does not cost the page: it is left out of the list", async () => {
+  const t = await setup({ on: true });
+  // The hosted portal does not hold a picture's bytes, and reading one throws.
+  const p = await t.get("/api/modules/page?m=traffic&p=outbox");
+  assert.equal(p.error, undefined, JSON.stringify(p));
+  assert.deepEqual(p.blocks[0].items, ["outbox/draft.md"]);
+  assert.deepEqual(Object.keys(p.files), ["outbox/draft.md"]);
+  // Named by a block, it is said, since somebody asked for it.
+  assert.match(p.problems.join(" | "), /outbox\/picture\.jpg is not text a page can show/);
 });
 
 test("a page of a module that is off is not served", async () => {

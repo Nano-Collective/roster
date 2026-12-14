@@ -406,7 +406,7 @@ Every block has a `type` and an optional `title`. Every block but `note` and `fi
 | `bar` | The same, as bars. | as `line` |
 | `table` | The rows, newest (last) first. | `columns` (default every column), `limit`, `newest_first: false` to keep the file's order |
 | `note` | A paragraph of `text`. | `text` |
-| `files` | Every file directly in a `folder` of the module's own data, each with the first 600 characters of what it says and, when `button` names one of the module's button jobs by its id, that button. Files whose names start with `_` are left out. | `folder` (relative to the data folder, ending in `/`), `button` (a job id) |
+| `files` | Every file directly in a `folder` of the module's own data, each with the first 600 characters of what it says and, when `button` names one of the module's button jobs by its id, that button. Files whose names start with `_` are left out, and so is a file that is not text, such as a draft's picture. | `folder` (relative to the data folder, ending in `/`), `button` (a job id) |
 
 `file` is a CSV or JSON file in the module's data folder, such as `weekly.csv` or
 `weeks/2026-11-30.json`, or `<module>:<file>` for one in the data of a module it
