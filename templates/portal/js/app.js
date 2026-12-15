@@ -12,6 +12,7 @@ import {
   stampCounts,
   stampLoaded,
   syncNotice,
+  watchInbox,
 } from "./refresh.js";
 import { installRefs } from "./refcard.js";
 import { installSelects } from "./select.js";
@@ -187,6 +188,7 @@ export async function boot() {
      to be the one thing it would not say until you clicked Inbox. One request, shared with
      whichever screen renders next. */
   countInBackground();
+  watchInbox();
 
   // Only the state changes here. This used to re-run half of boot on every navigation,
   // which stacked up a focus listener, a keydown listener and an interval each time.

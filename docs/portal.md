@@ -712,8 +712,19 @@ there, naming the fields the old server is not sending.
 that is dirty or has diverged, and says which in a banner rather than guessing. If a run landed
 thirty seconds ago and your checkout is behind, that is what you are looking at.
 
-Press `r` to refresh. The URL carries the state, so a refresh lands where you were and a link
-is shareable.
+Issues and pull requests keep themselves current. While the tab is visible the page asks GitHub
+every few seconds what has moved since the newest thing it holds, which is one cheap request
+however many repositories the org has, and puts those rows into the inbox already on screen. A
+reply from a staff member appears on the list, on Home and on the thread you have open within
+seconds, where you were, without the screen being emptied to show it. Nothing is asked while
+the tab is hidden, and the whole inbox is still read again every few minutes for anything a
+look does not carry.
+
+Your own reply is on the thread the moment you send it, marked as sending until GitHub has it,
+and comes off again with the reason if GitHub refuses it.
+
+Press `r` to refresh. What is on screen stays there while it is read again. The URL carries the
+state, so a refresh lands where you were and a link is shareable.
 
 ## Flags
 

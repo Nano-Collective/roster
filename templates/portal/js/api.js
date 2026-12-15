@@ -55,6 +55,9 @@ export const getModules = () => json("/api/modules");
 export const getModulePage = (mod, page) =>
   json("/api/modules/page?m=" + encodeURIComponent(mod) + "&p=" + encodeURIComponent(page));
 export const getInbox = (force) => json("/api/inbox" + (force ? "?refresh=1" : ""));
+/** The rows that moved after `since`, or `overflow` when too much did to list. */
+export const getInboxChanges = (since) =>
+  json("/api/inbox/changes?since=" + encodeURIComponent(since));
 export const getSync = () => json("/api/sync").catch(() => null);
 
 /** Every staff member's recent runs and 30-day spend. Online only; offline it says so. */

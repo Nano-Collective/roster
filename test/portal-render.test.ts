@@ -1008,11 +1008,15 @@ test("refreshAll re-fetches and re-renders, so a run that lands is visible", asy
       text: async () => "",
     };
   };
-  s.INBOX = { items: [], repos: [], errors: [] };
+  const stale = { items: [], repos: [], errors: [] };
+  s.INBOX = stale;
   await s.refreshAll(false);
   assert.equal(calls, 1, "org data must be re-fetched");
   assert.equal(s.DATA.generatedAt, "2030-01-01T00:00:00Z", "state must be replaced");
-  assert.equal(s.INBOX, null, "the inbox must be invalidated so it refetches");
+  /* It used to be dropped, and the next paint was placeholders for as long as GitHub took.
+     Now the old one stays up until the new one has been read, and is then replaced by it. */
+  assert.notEqual(s.INBOX, stale, "the inbox is read again");
+  assert.ok(s.INBOX.items.length > 0, "and is never taken off the screen to do it");
   assert.ok(s._byId.main.children.length > 0, "and the view re-rendered");
 });
 
@@ -1044,14 +1048,18 @@ test("coming back to the tab costs nothing when nothing has changed", async () =
         ? { ok: true, json: async () => ({ ...first, generatedAt: "2030-01-02T00:00:00Z" }) }
         : fixtureFetch(u);
   await s.refreshQuietly();
-  assert.equal(s.INBOX, null, "a pull invalidates it");
+  assert.equal(s.INBOX, loaded, "what is on screen stays there while it is read again");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.notEqual(s.INBOX, loaded, "and a pull has it read again");
+  assert.ok(s.INBOX.items.length > 1);
 });
 
 test("a change to the export repaints even when nothing was pulled", async () => {
   /* The working tree is the other way a run becomes visible: an agent that committed locally,
      or a file edited by hand. `generatedAt` alone is stamped per request and is not a change. */
   const s = await renderAll();
-  s.INBOX = { items: [], repos: [], errors: [] };
+  const stale = { items: [], repos: [], errors: [] };
+  s.INBOX = stale;
   s.fetch = async (u: string) =>
     String(u).startsWith("/api/sync")
       ? { ok: true, json: async () => ({ results: [] }) }
@@ -1059,7 +1067,8 @@ test("a change to the export repaints even when nothing was pulled", async () =>
         ? { ok: true, json: async () => ({ ...s.DATA, name: "A different name" }) }
         : fixtureFetch(u);
   await s.refreshQuietly();
-  assert.equal(s.INBOX, null, "something moved, so the inbox is stale too");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.notEqual(s.INBOX, stale, "something moved, so the inbox is read again too");
 });
 
 test("mdlite escapes before it formats", async () => {
@@ -2297,6 +2306,137 @@ test("the Reply button says it is replying, until the reply is on the thread", a
 
   assert.equal(labelDuringSend, "Replying…", "while the request is in flight");
   assert.equal(disabledDuringSend, true, "and it does not take a second click");
+});
+
+test("a reply is on the thread the moment it is sent, and comes off if GitHub refuses it", async () => {
+  /* Posting and then reading the thread back is two trips to GitHub. Until both were done the
+     thread looked exactly as it had before you answered. */
+  const s = await renderAll("#/-/prs");
+  await new Promise((r) => setTimeout(r, 20));
+  // A copy: the fixture is shared, and a reply that lands rewrites the thread it is on.
+  s.INBOX = structuredClone(s.INBOX);
+  s.inboxOpen = { repo: "acme/product", number: 7, kind: "pr" };
+  s.render();
+  const reply = () =>
+    button(
+      walkNodes(s._byId.main).find((n: any) => String(n.className ?? "") === "thead"),
+      "Reply",
+    );
+  const pending = () => {
+    const found = walkNodes(s._byId.main).filter((n: any) =>
+      /^cmt .*\bpending\b/.test(String(n.className ?? "")),
+    );
+    return found;
+  };
+
+  let seenDuringSend = 0;
+  let refuse = true;
+  s.fetch = async (u: string) => {
+    if (String(u) !== "/api/act") return fixtureFetch(u);
+    seenDuringSend = pending().length;
+    return refuse
+      ? { ok: false, status: 400, json: async () => ({ error: "GitHub said no" }) }
+      : { ok: true, json: async () => ({ ok: true }), text: async () => "" };
+  };
+
+  const g = globalThis as any;
+  const was = g.prompt;
+  g.prompt = () => "looks right to me";
+  try {
+    reply().onclick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(seenDuringSend, 1, "drawn as on its way while the request is out");
+    assert.equal(pending().length, 0, "and taken off again when it was refused");
+    assert.match(allText(s._byId.main), /GitHub said no/, "with the reason on the thread");
+
+    refuse = false;
+    seenDuringSend = 0;
+    reply().onclick();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(seenDuringSend, 1);
+    assert.equal(pending().length, 0, "once GitHub has it, the thread is what GitHub says it is");
+  } finally {
+    g.prompt = was;
+  }
+});
+
+test("a thread that moves on GitHub is brought up to date where it is", async () => {
+  /* Nothing used to look. A reply sat on GitHub until a refresh, a run ending or coming back to
+     the tab, and each of those emptied the screen to show it. Now the page asks what moved and
+     puts those rows into the inbox it already holds. */
+  const s = await renderAll();
+  await new Promise((r) => setTimeout(r, 20));
+  const m = await load();
+  // A copy: the fixture is shared, and this test adds to the inbox it is given.
+  const held = structuredClone(s.INBOX);
+  s.INBOX = held;
+  s.render();
+  const item = held.items.find((i: any) => i.number === 3);
+  const asked: string[] = [];
+  s.fetch = async (u: string) => {
+    if (!String(u).startsWith("/api/inbox/changes")) return fixtureFetch(u);
+    asked.push(String(u));
+    return {
+      ok: true,
+      json: async () => ({
+        overflow: false,
+        fetchedAt: "2026-07-01T00:00:05Z",
+        items: [
+          {
+            ...item,
+            title: "Needs a ruling, still",
+            updatedAt: "2026-07-01T00:00:00Z",
+            partial: true,
+            events: [],
+            comments: [],
+          },
+          {
+            repo: "acme/brain",
+            role: "brain",
+            kind: "issue",
+            number: 99,
+            title: "Filed a moment ago",
+            labels: [],
+            assignees: [],
+            author: "bot",
+            state: "OPEN",
+            url: "https://example.invalid/99",
+            createdAt: "2026-07-01T00:00:01Z",
+            updatedAt: "2026-07-01T00:00:01Z",
+            body: "",
+            comments: [],
+            events: [],
+            reactions: [],
+            partial: true,
+          },
+        ],
+      }),
+    };
+  };
+
+  const heard: any[] = [];
+  m.refresh.onInboxChange("test", (changed: Set<string> | null) => heard.push(changed));
+  await m.refresh.lookNow();
+
+  assert.equal(asked.length, 1, "one request, for what moved");
+  assert.match(asked[0]!, /since=20/, "since the newest thing it holds");
+  assert.equal(s.INBOX, held, "the inbox on screen is the same one, added to");
+  assert.equal(
+    held.items.find((i: any) => i.number === 3),
+    item,
+    "and the item is the same item",
+  );
+  assert.equal(item.title, "Needs a ruling, still");
+  assert.equal(held.items[0].number, 99, "something new is on the list, newest first");
+  assert.deepEqual([...heard[0]].sort(), ["acme/brain#3", "acme/brain#99"]);
+  assert.ok(
+    inboxTitles(s).some((t) => t.includes("Filed a moment ago")),
+    "and the list shows it",
+  );
+
+  // The same rows again are not news, and nobody is told to repaint.
+  await m.refresh.lookNow();
+  assert.equal(heard.length, 1);
 });
 
 test("a cancelled reply leaves the button alone", async () => {

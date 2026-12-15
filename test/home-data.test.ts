@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act } from "../src/lib/act.js";
 import { askFollowUp, askHead } from "../src/lib/ask.js";
-import { dueOf, fetchThread } from "../src/lib/inbox.js";
+import { dueOf, fetchChanges, fetchThread } from "../src/lib/inbox.js";
 import { parseTitle, shapeLive } from "../src/lib/live.js";
 import { fakeGitHub } from "./helpers/fakegithub.js";
 
@@ -155,4 +155,152 @@ test("a thread is read as what GitHub says it is, not what it was asked for", as
   const issue = await fetchThread(gh(node("Issue")), "o/pip-web", 228, "pr");
   assert.equal(issue.kind, "issue");
   assert.equal(issue.mergeable, undefined);
+});
+
+test("what moved is one request while nothing has, and one more for the rows that did", async () => {
+  const repos = [
+    { owner: "acme", name: "cto", role: "brain" },
+    { owner: "acme", name: "app", role: "product" },
+  ];
+  const since = "2026-10-04T12:00:00.000Z";
+  const quiet = fakeGitHub([
+    {
+      match: /GRAPHQL .*filterBy:\{since:\$since\}/,
+      data: {
+        r0: {
+          issues: { nodes: [] },
+          pullRequests: { nodes: [{ number: 4, updatedAt: "2026-10-01T00:00:00Z" }] },
+        },
+        r1: { issues: { nodes: [] }, pullRequests: { nodes: [] } },
+      },
+    },
+  ]);
+  assert.deepEqual(await fetchChanges(quiet, repos, since), {
+    items: [],
+    overflow: false,
+    failed: [],
+  });
+  assert.equal(quiet.calls.length, 1, "every repo in the one request");
+  assert.equal(quiet.calls[0]!.vars?.n1, "app");
+
+  const busy = fakeGitHub([
+    {
+      match: /GRAPHQL .*filterBy:\{since:\$since\}/,
+      data: {
+        r0: {
+          // GitHub's `since` includes the second itself; only what is after it is news.
+          issues: {
+            nodes: [
+              { number: 12, updatedAt: "2026-10-04T12:00:09Z" },
+              { number: 11, updatedAt: since },
+            ],
+          },
+          pullRequests: { nodes: [] },
+        },
+        r1: {
+          issues: { nodes: [] },
+          pullRequests: { nodes: [{ number: 5, updatedAt: "2026-10-04T12:00:03Z" }] },
+        },
+      },
+    },
+    {
+      match: /GRAPHQL .*issueOrPullRequest/,
+      data: (vars: any) => ({
+        t0: {
+          issueOrPullRequest: {
+            __typename: "Issue",
+            number: vars.k0,
+            title: "A question",
+            state: "OPEN",
+            createdAt: "2026-10-01T00:00:00Z",
+            updatedAt: "2026-10-04T12:00:09Z",
+            body: "",
+            comments: { totalCount: 2 },
+            last: {
+              nodes: [
+                {
+                  author: { login: "acme-cto" },
+                  createdAt: "2026-10-04T12:00:09Z",
+                  body: "Done. @will",
+                },
+              ],
+            },
+          },
+        },
+        t1: {
+          issueOrPullRequest: {
+            __typename: "PullRequest",
+            number: vars.k1,
+            title: "A fix",
+            state: "OPEN",
+            isDraft: false,
+            mergeable: "MERGEABLE",
+            createdAt: "2026-10-01T00:00:00Z",
+            updatedAt: "2026-10-04T12:00:03Z",
+            commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+          },
+        },
+      }),
+    },
+  ]);
+  const got = await fetchChanges(busy, repos, since);
+  assert.equal(busy.calls.length, 2);
+  assert.deepEqual(
+    got.items.map((i) => [i.repo, i.number, i.kind, i.role, i.partial]),
+    [
+      ["acme/cto", 12, "issue", "brain", true],
+      ["acme/app", 5, "pr", "product", true],
+    ],
+  );
+  assert.equal(got.items[0]!.lastComment?.author, "acme-cto");
+  assert.deepEqual(got.items[0]!.lastComment?.mentions, ["will"]);
+  assert.equal(got.items[1]!.checks, "passing");
+});
+
+test("too much moving at once says to read the whole inbox, and a repo that will not answer is named", async () => {
+  const repos = [
+    { owner: "acme", name: "cto", role: "brain" },
+    { owner: "acme", name: "gone", role: "product" },
+  ];
+  const flood = fakeGitHub([
+    {
+      match: /GRAPHQL .*filterBy/,
+      data: {
+        r0: {
+          issues: {
+            nodes: Array.from({ length: 10 }, (_, i) => ({
+              number: i + 1,
+              updatedAt: "2026-10-05T00:00:00Z",
+            })),
+          },
+          pullRequests: { nodes: [] },
+        },
+        r1: { issues: { nodes: [] }, pullRequests: { nodes: [] } },
+      },
+    },
+  ]);
+  const got = await fetchChanges(flood, repos, "2026-10-04T12:00:00.000Z");
+  assert.equal(got.overflow, true);
+  assert.equal(flood.calls.length, 1, "the rows are not asked for: the inbox will be");
+
+  // One repo that is gone fails the request for all of them, so each is asked on its own once.
+  const partial = fakeGitHub([
+    {
+      match: /GRAPHQL .*filterBy/,
+      data: (vars: any) =>
+        vars.n1 || vars.n0 === "gone"
+          ? undefined
+          : { r0: { issues: { nodes: [] }, pullRequests: { nodes: [] } } },
+    },
+  ]);
+  const real = partial.graphql.bind(partial);
+  partial.graphql = (async (q: string, vars: Record<string, unknown> = {}) =>
+    vars.n1 || vars.n0 === "gone"
+      ? { ok: false, status: 200, error: "Could not resolve to a Repository" }
+      : real(q, vars)) as typeof partial.graphql;
+  assert.deepEqual(await fetchChanges(partial, repos, "2026-10-04T12:00:00.000Z"), {
+    items: [],
+    overflow: false,
+    failed: ["acme/gone"],
+  });
 });

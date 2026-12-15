@@ -7,7 +7,7 @@
  * Its own module because both the shell and the inbox need it, and importing the shell from
  * a view would make the module graph a ring. */
 
-import { getInbox, getOrg, getSync } from "./api.js";
+import { getInbox, getInboxChanges, getOrg, getSync } from "./api.js";
 import { $, ago, el, esc } from "./dom.js";
 import { render } from "./router.js";
 import { isFor, sortHome } from "./homesort.js";
@@ -41,6 +41,8 @@ export function ensureInbox(force) {
       if (inflight === asked) inflight = null;
       if (n < landed) return S.inbox ?? data;
       landed = n;
+      fullAt = Date.now();
+      cursor = newest(data.items, Date.parse(data.fetchedAt ?? "") - 60_000 || Date.now() - 60_000);
       S.inbox = resettle(data);
       return data;
     })
@@ -82,6 +84,135 @@ function resettle(data) {
     else settled().delete(key);
   }
   return data;
+}
+
+/* ------------------------------ watching it ------------------------------ */
+
+/**
+ * The inbox, kept current while the page is open.
+ *
+ * Reading it is a query per repo and seconds of waiting, so it used to be read when something
+ * asked: a refresh, a run ending, coming back to the tab. A reply that arrived in between sat
+ * on GitHub until one of those happened, and each of them emptied the screen to do it.
+ *
+ * So the page looks instead. Every few seconds it asks only what moved since the newest thing
+ * it holds, which is one cheap request, and puts those rows into the inbox it already has.
+ * Whoever is on screen is told which threads changed and repaints only that. Nothing is asked
+ * while the tab is hidden, and a look that fails waits longer before the next.
+ */
+const LOOK = 8_000;
+const LOOK_MAX = 60_000;
+/** A look goes back this far past the newest row held: GitHub's lists can lag each other. */
+const OVERLAP = 20_000;
+/** Away from Home, which re-reads on its own clock, how old the whole inbox may get. */
+const FULL_STALE = 300_000;
+let cursor = 0;
+let fullAt = 0;
+let looking = false;
+let lookEvery = LOOK;
+let lookTimer = null;
+let watching = false;
+
+const newest = (items, floor) =>
+  (items ?? []).reduce((at, i) => Math.max(at, Date.parse(i.updatedAt) || 0), floor);
+
+/* One listener per place that draws the inbox, by name, so a screen drawn again replaces the
+   one it was drawn over rather than joining it. Each is told which threads changed, as a set
+   of `repo#number`, or null when the whole inbox was read again. */
+const listeners = new Map();
+export function onInboxChange(name, fn) {
+  listeners.set(name, fn);
+}
+function tell(changed) {
+  stampCounts();
+  for (const fn of listeners.values()) {
+    try {
+      fn(changed);
+    } catch {
+      // One screen failing to repaint must not stop the others hearing.
+    }
+  }
+}
+
+/**
+ * Put rows that moved into the inbox already held, and say which ones were news.
+ *
+ * The item is changed where it is rather than replaced: an open thread and its buttons hold
+ * it. A thread that had been read whole keeps its conversation on screen and is marked partial
+ * again, so it is read again rather than trusted.
+ */
+function mergeChanges(rows) {
+  const changed = new Set();
+  const items = S.inbox.items;
+  for (const row of rows ?? []) {
+    const key = refOf(row);
+    const old = items.find((i) => refOf(i) === key);
+    cursor = Math.max(cursor, Date.parse(row.updatedAt) || 0);
+    // A press may have moved the date on the item here; what GitHub last said is kept beside it.
+    const held = settled().get(key)?.was ?? old?.updatedAt;
+    if (old && held === row.updatedAt) continue;
+    changed.add(key);
+    if (!old) {
+      items.push(row);
+      continue;
+    }
+    const whole = old.partial ? {} : { body: old.body, events: old.events, comments: old.comments, reactions: old.reactions };
+    Object.assign(old, row, whole, { unread: row.unread ?? old.unread });
+  }
+  if (changed.size) {
+    items.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    resettle(S.inbox);
+  }
+  return changed;
+}
+
+/** Look once, now. Skipped while hidden, before the first read, or while a read is out. */
+export async function lookNow() {
+  if (looking || inflight || !S.inbox || globalThis.document?.hidden === true) return;
+  looking = true;
+  const at = landed;
+  try {
+    if (S.view !== "home" && Date.now() - fullAt > FULL_STALE) {
+      await ensureInbox(true);
+      tell(null);
+      return;
+    }
+    const data = await getInboxChanges(new Date(cursor - OVERLAP).toISOString());
+    if (data?.error) throw new Error(data.error);
+    // The whole inbox was read while this was out, and is newer than what this found.
+    if (at !== landed || !S.inbox) return;
+    if (data.overflow) {
+      await ensureInbox(true);
+      tell(null);
+    } else {
+      const changed = mergeChanges(data.items);
+      if (data.fetchedAt) S.inbox.fetchedAt = data.fetchedAt;
+      if (changed.size) tell(changed);
+    }
+    lookEvery = LOOK;
+  } catch {
+    lookEvery = Math.min(lookEvery * 2, LOOK_MAX);
+  } finally {
+    looking = false;
+  }
+}
+
+function lookLater() {
+  clearTimeout(lookTimer);
+  lookTimer = setTimeout(() => lookNow().finally(lookLater), lookEvery);
+  // Under the tests' Node shim a timer must not hold the process open.
+  lookTimer?.unref?.();
+}
+
+/** Start looking. Called once at boot; calling it again changes nothing. */
+export function watchInbox() {
+  if (watching) return;
+  watching = true;
+  globalThis.document?.addEventListener?.("visibilitychange", () => {
+    if (globalThis.document.hidden) clearTimeout(lookTimer);
+    else lookNow().finally(lookLater);
+  });
+  lookLater();
 }
 
 /**
@@ -132,21 +263,23 @@ export async function refreshAll(soft) {
   const bar = $("#refreshall");
   bar?.classList.add("spin");
   try {
+    /* The inbox is read again alongside, and what is on screen stays there until it lands.
+       It used to be dropped here, so every refresh was seconds of placeholders where the
+       inbox had been, to show what was mostly the same inbox. A read that fails leaves the
+       old one up; a first read that fails is said by the screen that asked for it. */
+    const inbox = ensureInbox(true).catch(() => {});
     // Pull first. The portal reads the working tree, so a run that has landed on GitHub is
     // invisible here until the checkout catches up.
     S.sync = await getSync();
     S.data = await getOrg();
-    S.inbox = null; // the inbox re-fetches itself on next paint
-    inflight = null;
-    landed = asks; // a read already out is from before the sync
+    await inbox;
     S.loadedAt = new Date();
     // A step may have been finished since: a first run, a credential added on another machine.
     forgetReadiness();
     checkAll(() => !soft && render());
     if (!soft) render();
     stampLoaded();
-    // The badges are now claiming a count from before the sync. Re-ask, and say so meanwhile.
-    countInBackground();
+    stampCounts();
   } finally {
     bar?.classList.remove("spin");
   }
@@ -156,9 +289,8 @@ export async function refreshAll(soft) {
  * The same thing, for coming back to the tab.
  *
  * Asked for by a focus event rather than by a person, so it has to earn every visible effect.
- * A full refresh drops the inbox, which sends the next paint to GitHub for four seconds and
- * throws away whatever was on screen — including a half-written issue. Almost every focus
- * finds nothing new, so this one syncs, looks, and only then does any of that.
+ * A repaint throws away whatever was on screen, including a half-written issue. Almost every
+ * focus finds nothing new, so this one syncs, looks, and only then repaints.
  */
 export async function refreshQuietly() {
   const bar = $("#refreshall");
@@ -172,11 +304,11 @@ export async function refreshQuietly() {
     stampLoaded();
     // Something landed in a checkout: the inbox is stale too, and the screen should say so.
     if (changed || (S.sync?.results ?? []).some((r) => r.pulled)) {
-      S.inbox = null;
-      inflight = null;
-      landed = asks;
       render();
-      countInBackground();
+      // What is on screen stays while it is read again, and only what moved is repainted.
+      ensureInbox(true)
+        .then(() => tell(null))
+        .catch(() => {});
     }
   } finally {
     bar?.classList.remove("spin");

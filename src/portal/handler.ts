@@ -29,7 +29,7 @@ import {
   tidyPeople,
   writeHumans,
 } from "../lib/humans.js";
-import { fetchInbox, fetchThread } from "../lib/inbox.js";
+import { fetchChanges, fetchInbox, fetchThread } from "../lib/inbox.js";
 import { liveFor } from "../lib/live.js";
 import { lastRuns, readPage } from "../lib/modulepages.js";
 import { builtinIds, enabledModules, MODULE_ID, readModules, setModule } from "../lib/modules.js";
@@ -98,6 +98,8 @@ export interface Portal {
     inbox: Map<string, { at: number; body: string }>;
     /** When each person last wrote, so an inbox read from before it is never kept. */
     wrote: Map<string, number>;
+    /** Repos that would not answer a look for changes, and until when they are left out of it. */
+    deaf: Map<string, number>;
     labels: Map<string, { at: number; labels: unknown[] }>;
     runs: { at: number; body: unknown } | null;
     progress: Map<string, { at: number; body: unknown }>;
@@ -118,6 +120,8 @@ export interface Actor {
 
 const TTL = 45_000;
 const LABEL_TTL = 300_000;
+/** How long a repo that would not answer a look for changes is left out of the next ones. */
+const DEAF_FOR = 600_000;
 
 export function createPortal(opts: {
   org: string;
@@ -147,6 +151,7 @@ export function createPortal(opts: {
     caches: {
       inbox: new Map(),
       wrote: new Map(),
+      deaf: new Map(),
       labels: new Map(),
       runs: null,
       progress: new Map(),
@@ -1435,6 +1440,36 @@ const ROUTES: Record<string, Route> = {
       portal.caches.inbox.set(actor.id, { at: Date.now(), body: out });
     }
     return text(out, JSON_TYPE);
+  },
+
+  /* What moved since the page last looked. Asked every few seconds while a tab is open, so it
+     reads org.yaml as the portal already holds it rather than checking every brain first. */
+  "/api/inbox/changes": async (c) => {
+    const { url, portal, actor } = c;
+    const since = Date.parse(url.searchParams.get("since") ?? "");
+    if (Number.isNaN(since)) return bad();
+    if (!portal.snapshots.get(`${portal.org}/${portal.opsName}`)) await ready(c);
+    const now = Date.now();
+    const repos = knownRepos(portal).filter(
+      (r) => (portal.caches.deaf.get(`${r.owner}/${r.name}`) ?? 0) < now,
+    );
+    try {
+      const data = await fetchChanges(actor.gh, repos, new Date(since).toISOString());
+      for (const repo of data.failed) portal.caches.deaf.set(repo, now + DEAF_FOR);
+      let items: unknown[] = data.items;
+      if (data.items.length) {
+        // The inbox kept here is from before these, and whoever wrote them may want you.
+        portal.caches.inbox.delete(actor.id);
+        const unread = await unreadFor(actor.gh, portal.org, 1).catch(() => new Map());
+        items = data.items.map((i) => ({
+          ...i,
+          unread: unread.get(`${i.repo}#${i.number}`) ?? null,
+        }));
+      }
+      return json({ items, overflow: data.overflow, fetchedAt: new Date().toISOString() });
+    } catch (err) {
+      return json({ error: String((err as Error)?.message ?? err) }, 502);
+    }
   },
 
   /* Who is running right now. Polled every few seconds, never cached here: the run lists are

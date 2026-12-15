@@ -15,7 +15,7 @@ import { commandLine } from "./notready.js";
 import { runOnce } from "./runonce.js";
 import { parseReport } from "../report.js";
 import { icon, iconHTML, staffIcon } from "../icons.js";
-import { ensureInbox, settle, stampCounts } from "../refresh.js";
+import { ensureInbox, lookNow, onInboxChange, settle, stampCounts } from "../refresh.js";
 import { go, render } from "../router.js";
 import { threadInto } from "./inbox.js";
 import { humansOf, S } from "../state.js";
@@ -59,6 +59,12 @@ let writing = 0;
 const REFUSED = new Map();
 const keyOf = (item) => item.repo + "#" + item.number;
 const canRepaint = () => S.view === "home" && !writing && !document.querySelector("dialog[open]");
+
+/* The inbox is kept current behind the page; Home is drawn again when something on it moved,
+   where you were, and never under a press or an open thread. */
+onInboxChange("home", () => {
+  if (canRepaint()) repaintInPlace();
+});
 
 async function writes(fn) {
   writing++;
@@ -802,12 +808,17 @@ function poll() {
       // Only a change repaints: a poll every few seconds must not move the page under you.
       const changed = JSON.stringify(data.staff) !== JSON.stringify(S.live?.staff);
       /* A run that just ended has usually replied, closed or opened something, so that is when
-         the issues are read again. Otherwise every couple of minutes while Home is open. */
+         to look for what moved. The whole inbox is still read again every couple of minutes
+         while Home is open, for anything a look does not carry. */
       const ended = S.live && finishedCount(data) !== finishedCount(S.live);
       S.live = data;
-      if (ended || Date.now() - issuesAt > ISSUES_STALE) {
+      if (Date.now() - issuesAt > ISSUES_STALE) {
         issuesAt = Date.now();
         refreshSoon(false);
+      } else if (ended) {
+        // It has usually just replied or closed something: look for that now, not in a while.
+        lookNow();
+        if (changed && canRepaint()) repaintInPlace();
       } else if (changed && canRepaint()) {
         repaintInPlace();
       }

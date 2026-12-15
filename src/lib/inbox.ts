@@ -291,14 +291,7 @@ export async function fetchInbox(
         if (!repo) return;
 
         for (const n of repo.issues?.nodes ?? []) items.push(shape(n, full, r.role, "issue"));
-        for (const n of repo.pullRequests?.nodes ?? []) {
-          const item = shape(n, full, r.role, "pr");
-          item.draft = n.isDraft;
-          item.checks = rollup(n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state);
-          item.mergeable = n.mergeable;
-          if (n.reviewDecision) item.reviewDecision = n.reviewDecision;
-          items.push(item);
-        }
+        for (const n of repo.pullRequests?.nodes ?? []) items.push(prRow(n, full, r.role));
 
         const cutoff = Date.now() - CLOSED_DAYS * 86_400_000;
         const recent = (n: any) => new Date(n.updatedAt).getTime() >= cutoff;
@@ -325,6 +318,136 @@ export async function fetchInbox(
   // orders for equal keys, and the sort result becomes arbitrary.
   items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return { items, errors };
+}
+
+/* ------------------------------ what changed ------------------------------ */
+
+/** How many of a repo's newest issues and pull requests one look takes in. */
+const PROBE_FIRST = 10;
+/** More changed threads than this in one look and the whole inbox is read instead. */
+const CHANGED_MAX = 20;
+
+type Repo = { name: string; owner: string; role: string };
+
+export interface Changes {
+  /** Rows as the list carries them, for every thread that moved after `since`. */
+  items: InboxItem[];
+  /** Too much moved to say what: read the whole inbox. */
+  overflow: boolean;
+  /** Repos that could not be asked, so the caller can stop asking them for a while. */
+  failed: string[];
+}
+
+/**
+ * Everything in these repos that moved after `since`, as list rows.
+ *
+ * The inbox itself is a query per repo and a few hundred rows, which is seconds and far too
+ * dear to ask every few seconds. This is what is asked instead: one request for the number and
+ * date of each repo's newest few issues and pull requests, which GitHub prices at a single
+ * point however many repos there are, and then, only when something did move, one more for
+ * those rows. A quiet org is one cheap request a look.
+ */
+export async function fetchChanges(gh: GitHub, repos: Repo[], since: string): Promise<Changes> {
+  const none: Changes = { items: [], overflow: false, failed: [] };
+  if (!repos.length) return none;
+  const failed: string[] = [];
+  let probed = await probe(gh, repos, since);
+  if (!probed) {
+    /* One repo that is gone or private fails the whole request. Ask each on its own once, and
+       say which did not answer, so the caller leaves them out of the next look. */
+    const each = await Promise.all(repos.map((r) => probe(gh, [r], since)));
+    probed = [];
+    each.forEach((got, i) => {
+      if (got) probed!.push(...got);
+      else failed.push(`${repos[i]!.owner}/${repos[i]!.name}`);
+    });
+  }
+  const after = Date.parse(since);
+  const moved: Array<{ repo: Repo; number: number }> = [];
+  let overflow = false;
+  for (const { repo, lists } of probed) {
+    for (const nodes of lists) {
+      const newer = nodes.filter((n) => Date.parse(n.updatedAt) > after);
+      // Every one it returned is new, so there may be more behind them.
+      if (newer.length >= PROBE_FIRST) overflow = true;
+      for (const n of newer) moved.push({ repo, number: n.number });
+    }
+  }
+  if (overflow || moved.length > CHANGED_MAX) return { items: [], overflow: true, failed };
+  if (!moved.length) return { ...none, failed };
+
+  const vars: Record<string, unknown> = {};
+  const decl: string[] = [];
+  const body = moved.map(({ repo, number }, i) => {
+    vars[`o${i}`] = repo.owner;
+    vars[`n${i}`] = repo.name;
+    vars[`k${i}`] = number;
+    decl.push(`$o${i}:String!, $n${i}:String!, $k${i}:Int!`);
+    return `t${i}: repository(owner:$o${i}, name:$n${i}) {
+      issueOrPullRequest(number:$k${i}) {
+        __typename
+        ... on Issue { ${LIGHT} }
+        ... on PullRequest { ${LIGHT_PR} }
+      }
+    }`;
+  });
+  const res = await gh.graphql<Record<string, any>>(
+    `query(${decl.join(", ")}) { ${body.join("\n")} }`,
+    vars,
+  );
+  if (!res.ok) throw new Error(res.error);
+  const items: InboxItem[] = [];
+  moved.forEach(({ repo }, i) => {
+    const n = res.data?.[`t${i}`]?.issueOrPullRequest;
+    if (!n) return;
+    const full = `${repo.owner}/${repo.name}`;
+    if (n.__typename === "PullRequest") items.push(prRow(n, full, repo.role));
+    else items.push(shape(n, full, repo.role, "issue"));
+  });
+  items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return { items, overflow: false, failed };
+}
+
+type Stamp = { number: number; updatedAt: string };
+
+/** The newest few of each repo, number and date only. Null when GitHub refused the request. */
+async function probe(
+  gh: GitHub,
+  repos: Repo[],
+  since: string,
+): Promise<Array<{ repo: Repo; lists: Stamp[][] }> | null> {
+  const vars: Record<string, unknown> = { since };
+  const decl = ["$since:DateTime!"];
+  const order = "orderBy:{field:UPDATED_AT, direction:DESC}";
+  const body = repos.map((r, i) => {
+    vars[`o${i}`] = r.owner;
+    vars[`n${i}`] = r.name;
+    decl.push(`$o${i}:String!, $n${i}:String!`);
+    // Pull requests have no `since`, so theirs are the newest few and the date is read here.
+    return `r${i}: repository(owner:$o${i}, name:$n${i}) {
+      issues(first:${PROBE_FIRST}, filterBy:{since:$since}, ${order}) { nodes { number updatedAt } }
+      pullRequests(first:${PROBE_FIRST}, ${order}) { nodes { number updatedAt } }
+    }`;
+  });
+  const res = await gh.graphql<Record<string, any>>(
+    `query(${decl.join(", ")}) { ${body.join("\n")} }`,
+    vars,
+  );
+  if (!res.ok) return null;
+  return repos.map((repo, i) => {
+    const got = res.data?.[`r${i}`];
+    return { repo, lists: [got?.issues?.nodes ?? [], got?.pullRequests?.nodes ?? []] };
+  });
+}
+
+/** A pull request's row: an issue's, and whether it can land. */
+function prRow(n: any, repo: string, role: string): InboxItem {
+  const item = shape(n, repo, role, "pr");
+  item.draft = n.isDraft;
+  item.checks = rollup(n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state);
+  item.mergeable = n.mergeable;
+  if (n.reviewDecision) item.reviewDecision = n.reviewDecision;
+  return item;
 }
 
 async function query(gh: GitHub, owner: string, name: string): Promise<any> {

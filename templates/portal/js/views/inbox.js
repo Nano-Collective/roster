@@ -7,7 +7,7 @@ import { icon, iconHTML, staffIcon } from "../icons.js";
 import { mdlite } from "../md.js";
 import { attachMentions } from "../mention.js";
 import { canRun } from "../readiness.js";
-import { ensureInbox, refreshAll, settle as settleInbox, stampCounts } from "../refresh.js";
+import { ensureInbox, onInboxChange, refreshAll, settle as settleInbox, stampCounts } from "../refresh.js";
 import { humanLabel, humansOf, isHuman, S, writeHash } from "../state.js";
 import { renderDiff } from "./changed.js";
 
@@ -205,8 +205,68 @@ function inboxScreen(m, opts) {
   search.oninput = () => { S.query = search.value; writeHash(false); paint(); };
   refresh.onclick = () => { refresh.classList.add("spin"); load(true); };
 
+  /* Which thread the viewer is showing, and which of a pull request's tabs. A thread that
+     changes on GitHub while it is open is drawn again where it is, but only the conversation:
+     a diff you are halfway down is not replaced because somebody commented. */
+  let showing = null;
+  let tab = "conversation";
+  const freshening = new Set();
+
+  /* Told when the inbox has been brought up to date behind the page: the list is drawn again,
+     and the open thread is read again if it is one of the ones that moved. */
+  onInboxChange(opts.only ? "sheet" : "screen", (changed) => {
+    if (viewer.isConnected === false) return;
+    if (!opts.only) repaintList();
+    const ref = opts.only ?? S.inboxOpen;
+    if (!ref) return;
+    const key = ref.repo + "#" + ref.number;
+    if (showing === key && (!changed || changed.has(key))) freshen(ref);
+  });
+
   if (S.inbox) { stampCounts(); paint(); restore(); } else load(false);
   if (opts.only) return viewer;
+
+  /** The list again, with the keyboard still on the row it was on. */
+  function repaintList() {
+    const at = list.scrollTop;
+    const focused = globalThis.document?.activeElement?.dataset?.ref;
+    paint();
+    list.scrollTop = at;
+    if (focused) {
+      for (const row of list.children) if (row.dataset?.ref === focused) row.focus?.();
+    }
+  }
+
+  /**
+   * Read the open thread again without taking it off the screen.
+   *
+   * What is there stays until the new one has arrived, and then it is drawn where you were
+   * rather than from the top. A reply still being sent is carried across, since a read from a
+   * moment before it would otherwise take it away.
+   */
+  async function freshen(ref) {
+    const key = ref.repo + "#" + ref.number;
+    if (freshening.has(key)) return;
+    freshening.add(key);
+    try {
+      const fresh = await getThread(ref.repo, ref.number, ref.kind);
+      const item = find(ref);
+      if (!fresh || fresh.error || !item) return;
+      const sending = (item.events ?? []).filter((e) => e.pending);
+      THREADS.set(key, fresh);
+      THREAD_AT.set(key, Date.now());
+      Object.assign(item, fresh, { role: item.role, unread: item.unread, partial: false });
+      if (sending.length) item.events = [...item.events, ...sending];
+      if (showing !== key || tab !== "conversation") return;
+      const at = viewer.scrollTop;
+      openThread(ref);
+      viewer.scrollTop = at;
+    } catch {
+      /* what is on screen is still the thread; the next look tries again */
+    } finally {
+      freshening.delete(key);
+    }
+  }
 
   /** A `?t=` in the URL names a thread. It used to be read into the state and then never
       acted on, because only the already-loaded branch opened one. */
@@ -235,16 +295,21 @@ function inboxScreen(m, opts) {
    */
   async function load(force) {
     sub.dataset.busy = "1";
-    list.replaceChildren(
-      el("p", { className: "skhead", textContent: "Asking GitHub…" }),
-      ...skeleton("row", 7),
-    );
-    /* The flag is what makes the placeholder safe to remove: you can open New issue while this
-       is still running, and the arriving inbox must not throw away what you have started
-       typing. Anything that writes real content into the viewer clears it. */
-    if (!S.inboxOpen) {
-      viewer.dataset.wait = "1";
-      viewer.replaceChildren(...skeleton("head", 1), ...skeleton("line", 6));
+    /* Placeholders only when there is nothing to show. A refresh of an inbox that is already
+       on screen leaves it there, with the button turning, and swaps in what comes back. */
+    const had = Boolean(S.inbox);
+    if (!had) {
+      list.replaceChildren(
+        el("p", { className: "skhead", textContent: "Asking GitHub…" }),
+        ...skeleton("row", 7),
+      );
+      /* The flag is what makes the placeholder safe to remove: you can open New issue while
+         this is still running, and the arriving inbox must not throw away what you have
+         started typing. Anything that writes real content into the viewer clears it. */
+      if (!S.inboxOpen) {
+        viewer.dataset.wait = "1";
+        viewer.replaceChildren(...skeleton("head", 1), ...skeleton("line", 6));
+      }
     }
     try {
       await ensureInbox(force);
@@ -260,6 +325,13 @@ function inboxScreen(m, opts) {
     refresh.classList.remove("spin");
     delete sub.dataset.busy;
     stampCounts();
+    if (had) {
+      // Already drawn: the list in place, and the open thread only if GitHub has more of it.
+      repaintList();
+      const ref = opts.only ?? S.inboxOpen;
+      if (ref && showing === ref.repo + "#" + ref.number) freshen(ref);
+      return;
+    }
     paint();
     restore();
     // Nothing was selected, so the placeholder thread has nothing to become.
@@ -425,6 +497,8 @@ function inboxScreen(m, opts) {
       );
       return;
     }
+    showing = item.repo + "#" + item.number;
+    tab = "conversation";
     const row = list.querySelector('[data-ref="' + item.repo + "#" + item.number + '"]');
     if (row) markCurrent(list, row);
     // Opening it is reading it: cleared here at once, and on GitHub in the background.
@@ -557,6 +631,7 @@ function inboxScreen(m, opts) {
     ];
 
     const pick = async (id) => {
+      tab = id;
       for (const b of bar.children) b.setAttribute("aria-current", String(b.dataset.tab === id));
       if (id === "conversation") {
         pane.replaceChildren();
@@ -752,11 +827,42 @@ function inboxScreen(m, opts) {
       reply.textContent = on ? "Replying…" : "Reply";
     };
 
+    /* What you wrote goes on the thread the moment you send it, marked as on its way. Posting
+       and reading the thread back is two trips to GitHub, and until both were done the thread
+       looked exactly as it had before you answered. If the post is refused it comes off again,
+       and the words are still in the box when you open it. */
+    const redraw = () => openThread({ repo: item.repo, number: item.number, kind: item.kind });
+    const showSending = (body) => {
+      const on = find(item) ?? item;
+      const mine = {
+        type: "comment",
+        actor: S.me ?? humansOf()[0]?.github ?? "you",
+        createdAt: new Date().toISOString(),
+        body,
+        pending: true,
+      };
+      on.events = [...(on.events ?? []), mine];
+      redraw();
+      return {
+        undo: () => {
+          on.events = (on.events ?? []).filter((e) => e !== mine);
+          redraw();
+        },
+        // GitHub has it. Reading the thread back replaces this with the real one.
+        landed: () => delete mine.pending,
+      };
+    };
+
     reply.onclick = async () => {
       let r;
+      let sent = null;
       try {
-        r = await openReply(item, null, () => sending(true));
+        r = await openReply(item, null, (body) => {
+          sending(true);
+          sent = showSending(body);
+        });
       } catch (e) {
+        sent?.undo();
         sending(false);
         failed(e);
         return;
@@ -770,14 +876,18 @@ function inboxScreen(m, opts) {
          posts the comment too. A warning means the tracker issue went up and the comment did
          not, and then the status line is the only thing that says so. */
       if (r.warning) {
+        sent?.undo();
         sending(false);
-        status.className = "meta err";
-        status.textContent = r.warning;
+        // The row on screen now, which is not the one this press started from.
+        const now = ROWS.get(key);
+        now.status.className = "meta err";
+        now.status.textContent = r.warning;
         return;
       }
       /* Held across the reload as well as the post. The reply is not on screen until the
          thread repaints, and a button that said "Reply" again before then would be claiming
          it was done over a thread that still did not show it. */
+      sent?.landed();
       await reloadThread(item);
       sending(false);
     };
@@ -998,7 +1108,7 @@ async function openReply(item, anchor, onSend) {
     },
   });
   if (!body) return null;
-  onSend?.();
+  onSend?.(body);
 
   /* One press, both writes. `ask` posts the comment itself when told to, so these are not two
      requests racing: the tracker issue goes up first because it is the half that actually
@@ -1009,8 +1119,10 @@ async function openReply(item, anchor, onSend) {
   const reaching = listener(item.repo) ? [] : mentioned(body);
   const to = deaf?.declined() ? null : reaching[0];
   if (!to) {
+    // Dropped once GitHub has it: a comment that was refused is still yours to send again.
+    const r = await post({ action: "comment", repo: item.repo, number: item.number, body });
     DRAFTS.delete(key);
-    return post({ action: "comment", repo: item.repo, number: item.number, body });
+    return r;
   }
 
   const detail = PRS.get(item.repo + "#" + item.number);
@@ -1113,7 +1225,7 @@ function timeline(item, openThread) {
       out.push(
         comment({
           author: e.actor, when: e.createdAt, body: e.body, repo: item.repo,
-          reactions: e.reactions,
+          reactions: e.reactions, badge: e.pending ? "Sending…" : undefined, pending: e.pending,
         }),
       );
     } else if (e.type === "review" && (e.body ?? "").trim()) {
@@ -1294,9 +1406,11 @@ function whoWrote(login) {
 
 /* A comment is a card: a header strip saying who and when, then what they said. As text
    between thin rules, it was hard to see where one message ended and the next began. */
-function comment({ author, when, body, first, repo, badge, reactions }) {
+function comment({ author, when, body, first, repo, badge, reactions, pending }) {
   const who = whoWrote(author);
-  const d = el("div", { className: "cmt " + who.kind + (first ? " first" : "") });
+  const d = el("div", {
+    className: "cmt " + who.kind + (first ? " first" : "") + (pending ? " pending" : ""),
+  });
   const head = el("div", { className: "chead" });
   head.append(icon(who.glyph, "ic"), el("b", { textContent: who.name }));
   if (who.name !== author && author) head.append(el("span", { className: "clogin", textContent: author }));
