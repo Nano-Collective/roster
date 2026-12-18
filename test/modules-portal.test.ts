@@ -246,3 +246,50 @@ test("connected agents list, read and propose modules over MCP", async () => {
     /x2 has problems/,
   );
 });
+
+test("a key kept on the owner's repo alone is stored, not missing", async () => {
+  const t = await setup();
+  const keyed = `id: keyed
+name: Keyed
+summary: Needs a key.
+roster: 1
+credentials:
+  - { id: token, label: Token }
+jobs:
+  - { id: sync, run: sync.mjs, schedule: "0 6 * * *" }
+`;
+  mkdirSync(join(t.root, "roster-ops/modules/keyed"), { recursive: true });
+  writeFileSync(join(t.root, "roster-ops/modules/keyed/module.yaml"), keyed);
+  writeFileSync(join(t.root, "roster-ops/modules/keyed/README.md"), "# Keyed\n");
+  writeFileSync(join(t.root, "roster-ops/modules/keyed/sync.mjs"), "");
+  const file = join(t.ws.opsDir, "org.yaml");
+  writeFileSync(file, setModule(readFileSync(file, "utf8"), {}, "keyed", { owner: "cmo" }));
+
+  const on: Record<string, string[]> = { cmo: ["MODULE_KEYED_TOKEN"], cto: [] };
+  const gh = {
+    graphql: t.gh.graphql.bind(t.gh),
+    async request(method: string, path: string, opts?: any) {
+      const m = /^repos\/acme\/([^/]+)\/actions\/(organization-)?secrets$/.exec(
+        path.split("?")[0]!,
+      );
+      if (method === "GET" && m) {
+        const names = m[2] ? [] : (on[m[1]!] ?? []);
+        return { ok: true, status: 200, data: { secrets: names.map((name) => ({ name })) } };
+      }
+      return t.gh.request(method, path, opts);
+    },
+  } as unknown as Actor["gh"];
+  const get = async () =>
+    (
+      (await (await handlePortal(new Request("http://portal/api/modules"), t.portal, {
+        gh,
+        id: "someone",
+        canWrite: false,
+      }))!.json()) as any
+    ).modules.find((x: any) => x.id === "keyed");
+
+  assert.equal((await get()).keys, "stored");
+  on.cmo = [];
+  on.cto = ["MODULE_KEYED_TOKEN"];
+  assert.equal((await get()).keys, "missing");
+});

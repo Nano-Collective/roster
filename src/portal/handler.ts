@@ -743,13 +743,24 @@ const ROUTES: Record<string, Route> = {
     const on = enabledModules(org, mods);
     const brains = (org.staff ?? []).map((s: any) => `${portal.org}/${s.dir ?? s.handle}`);
     const stored = await secretsOn(actor.gh, brains);
-    const readable = [...stored.values()].filter((v): v is Set<string> => v !== null);
     const builtin = builtinIds();
     const read = reader(portal);
+    const dirOf = new Map<string, string>(
+      (org.staff ?? []).map((s: any) => [String(s.handle), String(s.dir ?? s.handle)]),
+    );
     return json({
       modules: mods.map((m) => {
         const e = on.find((x) => x.id === m.id);
         const names = m.credentials.map((k) => k.secret);
+        // A module's keys are used where its jobs run, which is its owner's repo, and by its
+        // staff too when it gives them a service. A key kept off the other brains is not missing.
+        const users = e ? [e.owner, ...(m.mcp ? e.staff : [])].filter(Boolean) : [];
+        const repos: string[] = users.length
+          ? users.map((h) => `${portal.org}/${dirOf.get(h as string) ?? h}`)
+          : brains;
+        const readable = repos
+          .map((r) => stored.get(r) ?? null)
+          .filter((v): v is Set<string> => v !== null);
         const keys = !names.length
           ? null
           : !readable.length
