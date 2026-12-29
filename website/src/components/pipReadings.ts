@@ -21,13 +21,17 @@ export const readings = [
   { day: 84, date: "11 Oct", week: 60, total: 676, note: "Multiplayer goes live" },
   { day: 91, date: "18 Oct", week: 101, total: 777, note: "" },
   { day: 98, date: "25 Oct", week: 118, total: 895, note: "Slow play and daily rewards ship" },
-  { day: 105, date: "1 Nov", week: 164, total: 1059, note: "The best week yet" },
+  { day: 105, date: "1 Nov", week: 164, total: 1059, note: "The biggest week so far" },
   { day: 112, date: "8 Nov", week: 114, total: 1173, note: "The Pip Rating and its leaderboard go live" },
   { day: 119, date: "15 Nov", week: 142, total: 1315, note: "" },
   { day: 126, date: "22 Nov", week: 105, total: 1420, note: "Friends, profiles and the lifetime membership" },
   { day: 133, date: "29 Nov", week: 123, total: 1543, note: "Game history and open tables" },
   { day: 140, date: "6 Dec", week: 106, total: 1649, note: "" },
+  // The weekly export has no account count for 13 Dec; 401 is from data/admin/2026-12-15.json.
+  { day: 147, date: "13 Dec", week: 111, total: 1760, note: "" },
+  { day: 154, date: "20 Dec", week: 168, total: 1928, note: "Five-Card Draw opens to everyone" },
+  { day: 161, date: "27 Dec", week: 170, total: 2098, note: "The best week yet, as Chip-mas begins" },
 ] as const;
 
 /** Since launch, from Umami's own lifetime read (data/series/totals.json). */
-export const lifetime = { views: 58389, visitors: 5219, profiles: 1649, firstHands: 4001 };
+export const lifetime = { views: 77008, visitors: 6572, profiles: 2098, firstHands: 5056 };
