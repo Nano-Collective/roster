@@ -329,16 +329,20 @@ const ROUTES: Record<string, Route> = {
     if (c.url.searchParams.get("progress") !== "1") return json(await orgExport(c));
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     const out = writable.getWriter();
-    const line = (o: unknown) => out.write(new TextEncoder().encode(`${JSON.stringify(o)}\n`));
+    // Nobody left to read it is not a failure: the read carries on, for the next request.
+    const send = (text: string) => out.write(new TextEncoder().encode(text)).catch(() => {});
+    const line = (o: unknown) => send(`${JSON.stringify(o)}\n`);
     const report: Report = (repo, step) => {
       void line({ repo: repo.slice(repo.indexOf("/") + 1), step });
     };
-    void orgExport(c, report)
+    const work = orgExport(c, report)
       .then((org) => line({ org }))
       .catch((err) =>
         line({ error: String((err as Error)?.message ?? err), status: (err as HttpError).status }),
       )
-      .finally(() => out.close());
+      .finally(() => out.close().catch(() => {}));
+    // On a Worker, a page closed part way through must not lose what a cold start has read.
+    c.actor.background?.(work);
     return new Response(readable, {
       headers: {
         "content-type": "application/x-ndjson; charset=utf-8",

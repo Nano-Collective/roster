@@ -15,7 +15,8 @@ import type { KeyValue } from "./kv.js";
  * 2. When it moved, read the new tree: every path, its size and its blob sha, in one call.
  * 3. Fetch the bodies of the text files whose blob sha has not been seen before. A commit that
  *    changed three files fetches three blobs. A first load, with nothing seen, takes the whole
- *    repository as one tarball instead of hundreds of blobs.
+ *    repository as one tarball instead of hundreds of blobs, or, when the repository is mostly
+ *    images and video, its text files alone, a hundred to a request.
  *
  * The bodies are kept in a `KeyValue` as one record per commit, so a restarted portal (or a fresh
  * Worker) is warm again after the one head check and one read. One record, not one per file: on a
@@ -28,6 +29,15 @@ import type { KeyValue } from "./kv.js";
 const MAX_TEXT = 512 * 1024;
 /** More missing bodies than this and one tarball beats that many requests. */
 const TARBALL_OVER = 25;
+/**
+ * More bytes than this that nobody wants, and the tarball is the wrong way in: it carries every
+ * image and video, and a Worker has 128 MB to hold and unpack it in. Past that the Worker is
+ * killed mid-answer, with no error to show.
+ */
+const DEAD_WEIGHT = 8 * 1024 * 1024;
+/** Blobs, and bytes of them, per GraphQL query when text is fetched without the tarball. */
+const BLOBS_PER_QUERY = 100;
+const BYTES_PER_QUERY = 1024 * 1024;
 /** GraphQL aliases per file-date query. */
 const DATES_PER_QUERY = 80;
 
@@ -234,7 +244,19 @@ export class Snapshots {
     }
     const fetched = missing.length > 0;
 
-    if (missing.length > TARBALL_OVER) {
+    let total = 0;
+    for (const [, e] of snap.files) total += e.size;
+    for (const [, e] of missing) total -= e.size;
+
+    if (missing.length > TARBALL_OVER && total > DEAD_WEIGHT) {
+      say(`fetching ${missing.length} files`);
+      const failed = await this.texts(
+        gh,
+        repo,
+        missing.map(([, e]) => e),
+      );
+      if (failed) return { ok: false, error: failed.error, status: failed.status };
+    } else if (missing.length > TARBALL_OVER) {
       say("downloading the repository");
       const tgz = await gh.request<Uint8Array>("GET", `repos/${repo}/tarball/${sha}`, {
         as: "bytes",
@@ -260,15 +282,73 @@ export class Snapshots {
       });
     }
 
-    // Kept only when GitHub was asked: a record read from the cache is already there.
+    // Kept only when GitHub was asked: a record read from the cache is already there. Waited for,
+    // because a Worker drops a write still in flight when its request ends.
+    let keeping: Promise<void> | undefined;
     if (fetched) {
       const bodies: Record<string, string> = {};
       for (const [, e] of wanted) if (e.text !== undefined) bodies[e.sha] = e.text;
-      void this.kv.put(key, JSON.stringify(bodies));
+      keeping = this.keep(key, bodies);
     }
 
     await this.dates(gh, repo, snap, say, before);
+    await keeping;
     return { ok: true, snap };
+  }
+
+  /** Fill in many files' text by blob sha, in batches. Answers with the failure, if there was one. */
+  private async texts(
+    gh: GitHub,
+    repo: string,
+    entries: Entry[],
+  ): Promise<{ error?: string; status?: number } | undefined> {
+    const bySha = new Map<string, Entry[]>();
+    for (const e of entries) bySha.set(e.sha, [...(bySha.get(e.sha) ?? []), e]);
+
+    const batches: string[][] = [];
+    let bytes = Number.POSITIVE_INFINITY;
+    for (const [sha, [e]] of bySha) {
+      if (bytes + e!.size > BYTES_PER_QUERY || batches.at(-1)!.length >= BLOBS_PER_QUERY) {
+        batches.push([]);
+        bytes = 0;
+      }
+      batches.at(-1)!.push(sha);
+      bytes += e!.size;
+    }
+
+    type Blob = { text: string | null; isTruncated: boolean; isBinary: boolean | null } | null;
+    const [owner, name] = repo.split("/");
+    let failed: { error?: string; status?: number } | undefined;
+    await pool(batches, 4, async (batch) => {
+      if (failed) return;
+      const fields = batch
+        .map(
+          (sha, n) => `f${n}: object(oid:"${sha}") { ... on Blob { text isTruncated isBinary } }`,
+        )
+        .join("\n");
+      const res = await gh.graphql<{ repository: Record<string, Blob> }>(
+        `query($owner:String!, $name:String!) { repository(owner:$owner, name:$name) { ${fields} } }`,
+        { owner, name },
+      );
+      if (!res.ok) {
+        failed = { error: res.error, status: res.status };
+        return;
+      }
+      for (const [n, sha] of batch.entries()) {
+        const blob = res.data?.repository?.[`f${n}`];
+        if (blob?.isBinary) continue;
+        let text = blob?.text ?? undefined;
+        if (text === undefined || blob?.isTruncated) {
+          const whole = await gh.request<Uint8Array>("GET", `repos/${repo}/git/blobs/${sha}`, {
+            accept: "application/vnd.github.raw",
+            as: "bytes",
+          });
+          text = whole.ok && whole.data ? decode(whole.data) : undefined;
+        }
+        if (text !== undefined) for (const e of bySha.get(sha)!) e.text = text;
+      }
+    });
+    return failed;
   }
 
   /**
@@ -302,8 +382,11 @@ export class Snapshots {
 
     const [owner, name] = repo.split("/");
     if (ask.length) say("reading file dates");
+    const batches: string[][] = [];
     for (let i = 0; i < ask.length; i += DATES_PER_QUERY) {
-      const batch = ask.slice(i, i + DATES_PER_QUERY);
+      batches.push(ask.slice(i, i + DATES_PER_QUERY));
+    }
+    await pool(batches, 4, async (batch) => {
       const fields = batch
         .map(
           (p, n) =>
@@ -321,11 +404,16 @@ export class Snapshots {
         const date = obj?.[`f${n}`]?.nodes?.[0]?.committedDate;
         if (date) snap.files.get(path)!.mtime = date;
       });
-    }
+    });
 
     const map: Record<string, string> = {};
     for (const [path, e] of snap.files) if (e.mtime) map[path] = e.mtime;
-    void this.kv.put(key, JSON.stringify(map));
+    await this.keep(key, map);
+  }
+
+  /** Put a record in the cache. A cache that will not take it costs a slower start, no more. */
+  private async keep(key: string, record: Record<string, string>): Promise<void> {
+    await this.kv.put(key, JSON.stringify(record)).catch(() => {});
   }
 
   /** Every snapshot held, as one directory with a folder per repository, as a workspace has. */

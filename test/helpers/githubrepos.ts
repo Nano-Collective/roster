@@ -55,8 +55,19 @@ export function serveRepos(owner: string, root: string, dirs: string[]): FakeRep
   return {
     calls,
     writes,
-    async graphql<T>() {
+    async graphql<T>(query: string, vars: Record<string, unknown> = {}) {
       calls.push("GRAPHQL");
+      const blobs = [...query.matchAll(/(f\d+): object\(oid:"(\w+)"\)/g)];
+      if (blobs.length) {
+        const all = [...files(String(vars.name)).values()];
+        const repository = Object.fromEntries(
+          blobs.map(([, alias, sha]) => {
+            const text = all.find((b) => blobSha(b) === sha)?.toString("utf8") ?? null;
+            return [alias, { text, isTruncated: false, isBinary: false }];
+          }),
+        );
+        return ok<T>({ repository });
+      }
       // File dates: none known, so everything is dated by its commit.
       return ok<T>({ repository: { object: {} } });
     },

@@ -165,6 +165,21 @@ test("a cold load touches the cache a few times, not once per file", async () =>
   assert.ok(ops <= 12, `a warm load made ${ops} cache calls`);
 });
 
+test("a repository that is mostly media is read without downloading the media", async () => {
+  // Pip's cmo is 86 MB of images and video beside 4 MB of notes. Its tarball did not fit in a
+  // Worker, which was killed on every cold start: "The org did not arrive".
+  const { root, ws, gh, get } = await setup();
+  writeFileSync(join(root, "cmo", "launch.mp4"), Buffer.alloc(9 * 1024 * 1024));
+  for (let i = 0; i < 120; i++) writeFileSync(join(root, "cmo", `note-${i}.md`), `# Note ${i}\n`);
+  const hosted = (await (await get("/api/org"))!.json()) as any;
+  assert.ok(!gh.calls.some((c) => c.includes("/cmo/tarball/")), "the tarball is left alone");
+  assert.ok(!gh.calls.some((c) => c.includes("/cmo/git/blobs/")), "and so is a call per file");
+
+  const { parseYaml } = await loadComposer(ws.opsDir);
+  const disk = buildExport(ws, readOrg(ws.opsDir, parseYaml) as any, parseYaml);
+  assert.deepEqual(comparable(hosted).staff, comparable(disk).staff);
+});
+
 test("a save is one commit as the person, against the version that was read", async () => {
   const { root, gh, get, post } = await setup();
   await get("/api/orglayer");
@@ -353,6 +368,56 @@ test("a first load can stream what it is doing, and ends with the org", async ()
   );
   assert.ok(steps.some((l) => l.repo === "cto" && l.step === "ready"));
   assert.equal(lines.at(-1).org.org, "acme", "and the org comes last");
+});
+
+test("a first load that is cut off is asked for again; an error the server sent is not", async () => {
+  // @ts-expect-error: the page's own module, plain JavaScript with no types
+  const { getOrgWithProgress } = await import("../templates/portal/js/api.js");
+  const step = '{"repo":"cto","step":"checking for changes"}\n';
+  const org = '{"org":{"org":"acme"}}\n';
+  const real = globalThis.fetch;
+  let asked = 0;
+  const serve = (...answers: Array<string | null>) => {
+    asked = 0;
+    globalThis.fetch = (async () => {
+      const text = answers[Math.min(asked++, answers.length - 1)];
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(c) {
+          // null is a connection that drops after the first step rather than ending.
+          if (sent) return text === null ? c.error(new TypeError("network error")) : c.close();
+          sent = true;
+          c.enqueue(new TextEncoder().encode(text ?? step));
+        },
+      });
+      return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
+    }) as typeof fetch;
+  };
+  try {
+    serve(step, step + org);
+    assert.equal((await getOrgWithProgress(() => {})).org, "acme");
+    assert.equal(asked, 2, "ended early, asked again");
+
+    serve(null, step + org);
+    assert.equal((await getOrgWithProgress(() => {})).org, "acme");
+    assert.equal(asked, 2, "dropped, asked again");
+
+    serve('{"error":"Bad credentials"}\n');
+    await assert.rejects(
+      getOrgWithProgress(() => {}),
+      /Bad credentials/,
+    );
+    assert.equal(asked, 1, "an error is an answer");
+
+    serve(step);
+    await assert.rejects(
+      getOrgWithProgress(() => {}),
+      /did not arrive/,
+    );
+    assert.equal(asked, 3, "and it does give up");
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 test("GitHub not answering is not a no, so it does not sign anybody out", async () => {

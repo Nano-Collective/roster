@@ -19,8 +19,23 @@ export const getOrg = () => json("/api/org");
  * The org, for the first load, saying what it is doing as it goes: `onStep(repo, step)` for each
  * line the server streams, then the org itself. Anything that is not a stream (the setup answer,
  * an older server) is read as plain JSON, so this is never worse than getOrg.
+ *
+ * A hosted portal can be cut off part way through a cold start, and the stream then stops with
+ * neither the org nor an error. What it had read by then is kept, so asking again gets further:
+ * it is what pressing reload did. An error the server did send is an answer, and is not retried.
  */
 export async function getOrgWithProgress(onStep) {
+  for (let attempt = 0; attempt < ORG_ATTEMPTS; attempt++) {
+    const org = await streamOrg(onStep);
+    if (org) return org;
+  }
+  throw new Error("The org did not arrive. Reload to try again.");
+}
+
+const ORG_ATTEMPTS = 3;
+
+/** One go at the stream: the org, or null when it was cut off before the org came. */
+async function streamOrg(onStep) {
   const res = await fetch("/api/org?progress=1", { cache: "no-store" });
   if (res.status === 401) location.reload();
   const type = String(res.headers?.get?.("content-type") ?? "");
@@ -28,8 +43,9 @@ export async function getOrgWithProgress(onStep) {
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = "";
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    // A dropped connection either ends the stream or fails the read. Both are a cut-off.
+    const { done, value } = await reader.read().catch(() => ({ done: true }));
+    if (done) return null;
     buf += value;
     let nl;
     while ((nl = buf.indexOf("\n")) >= 0) {
@@ -42,8 +58,8 @@ export async function getOrgWithProgress(onStep) {
       onStep(msg.repo, msg.step);
     }
   }
-  throw new Error("The org did not arrive. Reload to try again.");
 }
+
 export const getDocs = () => json("/api/docs");
 
 /** Connectors: the catalogue, what this org has, and whether each one's key is stored. */
